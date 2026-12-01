@@ -1,0 +1,38 @@
+name: Backend Python 3.12
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      AWS_ACCESS_KEY_ID: testing
+      AWS_SECRET_ACCESS_KEY: testing
+      AWS_SESSION_TOKEN: testing
+      AWS_SECURITY_TOKEN: testing
+      AWS_REGION: ap-southeast-1
+      AWS_DEFAULT_REGION: ap-southeast-1
+      AWS_EC2_METADATA_DISABLED: 'true'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Verify runtime and architecture
+        run: python -c "import sys, platform; assert sys.version_info[:2] == (3, 12); assert platform.machine() == 'x86_64'; print(sys.version)"
+      - name: Install exact Lambda dependencies
+        run: python -m pip install -r backend/src/requirements.txt -r backend/layers/pillow/requirements.txt
+      - name: Verify dependency compatibility
+        run: python -m pip check
+      - name: Cold import all four handlers
+        run: python -m unittest discover -s backend/tests -p test_handlers_import.py -v
+      - name: Run complete backend suite
+        run: python -m unittest discover -s backend/tests -v

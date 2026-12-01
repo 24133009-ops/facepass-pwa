@@ -11,7 +11,7 @@ import io
 import os
 import boto3
 from PIL import Image
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Optional
 from common.log_utils import log_error
 
 rekognition = boto3.client("rekognition", region_name=os.environ.get("AWS_REGION", "ap-southeast-1"))
