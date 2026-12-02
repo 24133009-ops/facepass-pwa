@@ -1,7 +1,7 @@
 # ==============================================================================
 # FacePass PWA - Automated Health & Quality Check Script
 # Runs:
-# 1. Backend Unittests (py -3.14 -m unittest discover backend/tests)
+# 1. Backend Unittests (active Python, or the Windows Python launcher)
 # 2. Frontend Production Build (npm run build in frontend/)
 # 3. AWS SAM Template Lint & Validation (sam validate --lint in backend/)
 # ==============================================================================
@@ -24,8 +24,16 @@ $hasFailure = $false
 # ------------------------------------------------------------------------------
 Write-Host ">>> [1/3] Running Backend Unit Tests..." -ForegroundColor Yellow
 Set-Location -Path $ROOT_DIR
-py -3.14 -m unittest discover backend/tests
-$testCode = $LASTEXITCODE
+if (Get-Command python -ErrorAction SilentlyContinue) {
+    python -m unittest discover backend/tests
+    $testCode = $LASTEXITCODE
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+    py -3 -m unittest discover backend/tests
+    $testCode = $LASTEXITCODE
+} else {
+    Write-Warning "Python was not found."
+    $testCode = 1
+}
 
 if ($testCode -eq 0) {
     $results["1. Backend Unittest"] = "[PASS] ExitCode=0"
@@ -60,8 +68,13 @@ Write-Host ""
 # ------------------------------------------------------------------------------
 Write-Host ">>> [3/3] Running SAM Validate & Lint..." -ForegroundColor Yellow
 Set-Location -Path "$ROOT_DIR\backend"
-sam validate --lint --region ap-southeast-1
-$samCode = $LASTEXITCODE
+if (Get-Command sam -ErrorAction SilentlyContinue) {
+    sam validate --lint --region ap-southeast-1
+    $samCode = $LASTEXITCODE
+} else {
+    Write-Warning "AWS SAM CLI was not found. Template validation could not run."
+    $samCode = 1
+}
 
 if ($samCode -eq 0) {
     $results["3. SAM Validate & Lint"] = "[PASS] ExitCode=0"
