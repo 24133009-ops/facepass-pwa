@@ -25,6 +25,10 @@ from common import rekognition as rek
 from common import mailer
 
 AWS_REGION = os.environ.get("AWS_REGION", "ap-southeast-1")
+REVIEW_THRESHOLD = float(os.environ.get("FACE_REVIEW_THRESHOLD", "80"))
+PRESENT_THRESHOLD = float(os.environ.get("FACE_PRESENT_THRESHOLD", "90"))
+if not 0 <= REVIEW_THRESHOLD < PRESENT_THRESHOLD <= 100:
+    raise ValueError("Expected 0 <= FACE_REVIEW_THRESHOLD < FACE_PRESENT_THRESHOLD <= 100")
 s3 = boto3.client(
     "s3",
     region_name=AWS_REGION,
@@ -116,8 +120,9 @@ def lambda_handler(event, context):
             unknown_faces = []
 
             for face in cropped_faces:
-                match = rek.search_face_in_collection(collection_id, face["croppedBytes"], threshold=80.0)
-                if match:
+                match = rek.search_face_in_collection(collection_id, face["croppedBytes"], threshold=REVIEW_THRESHOLD)
+                registered = student_dict.get(match["studentId"], {}).get("faceIds", []) if match else []
+                if match and match["faceId"] in registered:
                     st_id = match["studentId"]
                     sim = match["similarity"]
                     # Deduplicate: if duplicate detection, keep higher similarity
@@ -153,7 +158,7 @@ def lambda_handler(event, context):
                     "boundingBox": match_data["boundingBox"]
                 }
 
-                if sim >= 90.0:
+                if sim >= PRESENT_THRESHOLD:
                     record["status"] = "present"
                     present_list.append(record)
                 else:
