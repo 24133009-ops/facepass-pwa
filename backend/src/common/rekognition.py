@@ -11,7 +11,7 @@ import io
 import os
 import boto3
 from PIL import Image
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Optional
 from common.log_utils import log_error
 
 rekognition = boto3.client("rekognition", region_name=os.environ.get("AWS_REGION", "ap-southeast-1"))
@@ -74,6 +74,8 @@ def index_student_face(collection_id: str, student_id: str, image_bytes: bytes) 
     
     face_records = index_res.get("FaceRecords", [])
     face_ids = [record["Face"]["FaceId"] for record in face_records]
+    if not face_ids:
+        return [], "Rekognition không lập được chỉ mục cho ảnh này. Vui lòng chụp lại."
     return face_ids, ""
 
 def delete_student_faces_from_collection(collection_id: str, face_ids: List[str]) -> bool:
@@ -179,9 +181,10 @@ def search_face_in_collection(collection_id: str, face_bytes: bytes, threshold: 
             return {
                 "studentId": matched_face.get("ExternalImageId"),
                 "faceId": matched_face.get("FaceId"),
-                "similarity": round(float(similarity), 1)
+                "similarity": float(similarity)
             }
-    except Exception as e:
-        log_error("REKOGNITION_WARN", e)
+    except rekognition.exceptions.InvalidParameterException:
+        # A detected crop can contain no searchable face.
+        return None
     return None
 

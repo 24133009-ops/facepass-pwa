@@ -1,6 +1,7 @@
 """DynamoDB repository layer for Classes, Students, Sessions, and Attendance."""
 import os
 import boto3
+from botocore.exceptions import ClientError
 from datetime import datetime, timedelta
 from typing import List, Dict, Optional, Any
 
@@ -79,15 +80,28 @@ def save_student(class_id: str, student_id: str, full_name: str, email: str, con
     students_tbl.put_item(Item=item)
     return item
 
-def update_student_face_ids(class_id: str, student_id: str, face_ids: List[str]):
-    students_tbl.update_item(
-        Key={"classId": class_id, "studentId": student_id},
-        UpdateExpression="SET faceIds = :f, updatedAt = :u",
-        ExpressionAttributeValues={
-            ":f": face_ids,
-            ":u": datetime.now().isoformat()
-        }
-    )
+def add_student_face(class_id: str, student_id: str, face_id: str, consent_at: str) -> List[str]:
+    """Append once without overwriting another enrollment or recreating a deleted student."""
+    key = {"classId": class_id, "studentId": student_id}
+    try:
+        response = students_tbl.update_item(
+            Key=key,
+            UpdateExpression="SET faceIds = list_append(if_not_exists(faceIds, :empty), :one), "
+                             "consentAt = :consent, updatedAt = :now",
+            ConditionExpression="attribute_exists(studentId) AND "
+                                "(attribute_not_exists(faceIds) OR NOT contains(faceIds, :id))",
+            ExpressionAttributeValues={":empty": [], ":one": [face_id], ":id": face_id,
+                                       ":consent": consent_at, ":now": datetime.now().isoformat()},
+            ReturnValues="ALL_NEW",
+        )
+        return response["Attributes"]["faceIds"]
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        current = students_tbl.get_item(Key=key, ConsistentRead=True).get("Item", {})
+        if face_id not in current.get("faceIds", []):
+            raise
+        return current["faceIds"]
 
 def delete_student(class_id: str, student_id: str):
     students_tbl.delete_item(Key={"classId": class_id, "studentId": student_id})
