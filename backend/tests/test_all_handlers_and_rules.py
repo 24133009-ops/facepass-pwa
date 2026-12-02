@@ -421,7 +421,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
 
     @patch("handlers.enrollment_handler.verify_class_ownership")
     @patch("handlers.enrollment_handler.db.get_student")
-    @patch("handlers.enrollment_handler.db.update_student_face_ids")
+    @patch("handlers.enrollment_handler.db.add_student_face", return_value=["face-uuid-1"])
     @patch("handlers.enrollment_handler.rek.index_student_face")
     @patch("handlers.enrollment_handler.s3")
     def test_s3_photo_purged_after_indexing(self, mock_s3, mock_index, mock_update, mock_get_st, mock_verify):
