@@ -1,5 +1,7 @@
 # 📋 Kế Hoạch Dự Án FacePass PWA (PROJECT PLAN)
 
+> **Lưu ý trạng thái:** các nhãn HOÀN THÀNH bên dưới là ghi chép giai đoạn trước, không phải bằng chứng AWS đã deploy/test thật. Bản hardening hiện tại, kết quả local và cổng còn thiếu được ghi trong [PREDEPLOY_STATUS.md](PREDEPLOY_STATUS.md). Chưa dùng số test/mock/build cũ để xác nhận demo cloud hay chất lượng nhận diện.
+
 > **Hệ thống Điểm danh Lớp học Bằng Nhận diện Khuôn mặt (AWS Serverless & React PWA)**  
 > **Khu vực triển khai:** `ap-southeast-1` (Singapore)  
 > **Runtime:** Python 3.12 (AWS Lambda) | React 18 + TypeScript + Vite + Tailwind CSS (PWA)

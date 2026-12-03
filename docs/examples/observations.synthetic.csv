@@ -1,0 +1,7 @@
+run_id,student_id,scenario,photo_count,expected_status,predicted_status,latency_ms
+synthetic-1,S001,synthetic_only,1,present,present,100
+synthetic-1,S002,synthetic_only,1,present,uncertain,100
+synthetic-1,S003,synthetic_only,1,absent,absent,100
+synthetic-2,S001,synthetic_only,2,present,present,200
+synthetic-2,S002,synthetic_only,2,present,present,200
+synthetic-2,S003,synthetic_only,2,absent,present,200
