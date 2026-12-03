@@ -100,8 +100,8 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
     try {
       const data = await apiService.getClassSessions(token, classItem.classId);
       setSessions(data);
-    } catch {
-      // Ignore background session fetch errors
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Không thể tải lịch sử điểm danh');
     } finally {
       setIsLoadingSessions(false);
     }
@@ -176,7 +176,7 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
     fetchStudents();
     fetchSessions();
     setActiveTab('history');
-    showToast('Điểm danh đã được xác nhận và thông báo đã gửi tới máy chủ mail');
+    showToast('Điểm danh đã được xác nhận. Kiểm tra lịch sử để xem kết quả gửi email.');
   };
 
   const handleSessionUpdated = (updatedSession: SessionHistoryItem) => {
@@ -576,6 +576,7 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
                       ? Math.round((sess.presentCount / sess.totalStudents) * 100)
                       : 0;
                   const isConfirmed = sess.status === 'confirmed';
+                  const hasResult = sess.status === 'draft' || isConfirmed;
 
                   return (
                     <div
@@ -603,7 +604,7 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
                               : 'bg-amber-50 text-amber-700 border border-amber-200/80'
                           }`}
                         >
-                          {isConfirmed ? 'Đã chốt' : 'Bản nháp'}
+                          {isConfirmed ? 'Đã chốt' : sess.status === 'scan_failed' ? 'Quét thất bại' : sess.status === 'scanning' ? 'Quét chưa hoàn tất' : sess.status === 'confirming' ? 'Đang chốt' : 'Bản nháp'}
                         </span>
                       </div>
 
@@ -630,22 +631,22 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
                             />
                           </svg>
                           <div className="absolute text-[10px] font-black text-slate-800">
-                            {presentPct}%
+                            {hasResult ? `${presentPct}%` : '—'}
                           </div>
                         </div>
 
                         <div className="grid grid-cols-3 gap-2 flex-1 text-center text-xs">
                           <div className="p-1.5 bg-white rounded-lg border border-slate-200/70">
                             <span className="text-slate-500 text-[10px]">Sĩ số</span>
-                            <p className="font-extrabold text-slate-800 text-sm">{sess.totalStudents}</p>
+                            <p className="font-extrabold text-slate-800 text-sm">{hasResult ? sess.totalStudents : '—'}</p>
                           </div>
                           <div className="p-1.5 bg-emerald-50/70 rounded-lg border border-emerald-200/70">
                             <span className="text-emerald-700 text-[10px]">Có mặt</span>
-                            <p className="font-extrabold text-emerald-800 text-sm">{sess.presentCount}</p>
+                            <p className="font-extrabold text-emerald-800 text-sm">{hasResult ? sess.presentCount : '—'}</p>
                           </div>
                           <div className="p-1.5 bg-rose-50/70 rounded-lg border border-rose-200/70">
                             <span className="text-rose-700 text-[10px]">Vắng</span>
-                            <p className="font-extrabold text-rose-800 text-sm">{sess.absentCount}</p>
+                            <p className="font-extrabold text-rose-800 text-sm">{hasResult ? sess.absentCount : '—'}</p>
                           </div>
                         </div>
                       </div>
@@ -655,6 +656,7 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
                         <button
                           type="button"
                           onClick={() => handleExportSessionCsv(sess)}
+                          disabled={!isConfirmed}
                           title="Tải báo cáo CSV có UTF-8 BOM và chống CSV injection"
                           className="flex-1 min-h-[42px] py-2 px-3 bg-emerald-50 hover:bg-emerald-100 active:bg-emerald-200 text-emerald-800 rounded-xl text-xs font-bold border border-emerald-300 flex items-center justify-center gap-1.5 transition-colors touch-target shadow-sm"
                         >

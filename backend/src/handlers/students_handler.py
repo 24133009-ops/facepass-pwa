@@ -53,8 +53,13 @@ def lambda_handler(event, context):
                     elif email and not is_valid_email(email):
                         invalid_rows.append(f"Dòng {row_idx}: Email '{email}' không đúng định dạng")
                     else:
-                        st_item = db.save_student(class_id, st_id, full_name, email)
-                        imported.append(st_item)
+                        try:
+                            st_item = db.save_student(class_id, st_id, full_name, email)
+                            imported.append(st_item)
+                        except Exception as exc:
+                            if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                                raise
+                            invalid_rows.append(f"Dòng {row_idx}: MSSV đã tồn tại, giữ nguyên hồ sơ cũ")
                     row_idx += 1
 
                 if invalid_rows and not imported:
@@ -89,6 +94,11 @@ def lambda_handler(event, context):
             if not st_info:
                 return error("Không tìm thấy sinh viên", 404)
 
+            locked_student = db.claim_student_deletion(class_id, student_id)
+            if not locked_student:
+                return error("Hồ sơ đang xử lý/cần đối soát; nếu lần xóa trước bị ngắt hãy thử lại sau 120 giây", 409)
+            if isinstance(locked_student, dict):
+                st_info = locked_student
             face_ids = st_info.get("faceIds", [])
             # Delete biometric vectors from Rekognition collection
             if face_ids:
@@ -96,12 +106,19 @@ def lambda_handler(event, context):
                 if not deleted:
                     return error("Không thể xóa đặc trưng sinh trắc học khuôn mặt từ Amazon Rekognition", 502)
 
+            query = event.get("queryStringParameters") or {}
+            if query.get("biometricsOnly") == "true":
+                db.revoke_student_biometrics(class_id, student_id)
+                return success({"message": "Đã thu hồi consent và xóa đặc trưng khuôn mặt; tiếp tục điểm danh thủ công."})
+
             # Delete record from DynamoDB
             db.delete_student(class_id, student_id)
-            return success({"message": f"Đã xóa toàn bộ dữ liệu sinh trắc học và hồ sơ của sinh viên {student_id}"})
+            return success({"message": "Đã xóa đặc trưng khuôn mặt và hồ sơ hiện tại. Lịch sử điểm danh được giữ theo chính sách học vụ."})
 
         return error(f"Unsupported method {http_method}", 405)
 
     except Exception as e:
         log_error("STUDENTS_ERROR", e, context)
-        return error(str(e), 500)
+        if getattr(e, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return error("MSSV đã tồn tại; nhập lại không ghi đè hồ sơ hay dữ liệu khuôn mặt", 409)
+        return error("Dịch vụ quản lý sinh viên tạm thời gặp lỗi", 503)

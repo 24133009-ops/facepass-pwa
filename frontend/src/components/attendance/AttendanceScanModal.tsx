@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { ScanFace, AlertCircle, AlertTriangle, Trash2, Sparkles } from 'lucide-react';
 import { apiService } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -29,9 +29,12 @@ export const AttendanceScanModal: React.FC<AttendanceScanModalProps> = ({
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  const scanLock = useRef(false);
+
   if (!isOpen) return null;
 
   const handleCaptureClassPhoto = (result: CompressedImageResult) => {
+    if (scanLock.current) return;
     setError(null);
     if (capturedPhotos.length >= 4) {
       setError('Đã chụp tối đa 4 ảnh góc chụp cho buổi học này.');
@@ -41,43 +44,41 @@ export const AttendanceScanModal: React.FC<AttendanceScanModalProps> = ({
   };
 
   const handleRemovePhoto = (idx: number) => {
+    if (scanLock.current) return;
     setCapturedPhotos((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const handleProcessScan = async () => {
-    if (!token || capturedPhotos.length === 0) return;
+    if (!token || capturedPhotos.length === 0 || scanLock.current) return;
+    scanLock.current = true;
     setIsScanning(true);
     setError(null);
 
     try {
-      // 1. Get Presigned POST Upload URL for Classroom Photo Session
-      const { presignedPost, s3Key, sessionId } = await apiService.getAttendanceUploadUrl(
-        token,
-        classId
-      );
+      const sessionId = crypto.randomUUID();
+      const keys: string[] = [];
+      for (const [index, photo] of capturedPhotos.entries()) {
+        const { presignedPost, s3Key } = await apiService.getAttendanceUploadUrl(
+          token, classId, sessionId, index
+        );
+        await apiService.uploadToPresignedPost(presignedPost, photo.blob);
+        keys.push(s3Key);
+      }
+      const scanResult = await apiService.scanAttendance(token, classId, sessionId, keys);
 
-      // 2. Upload first photo (or primary photo)
-      await apiService.uploadToPresignedPost(presignedPost, capturedPhotos[0].blob);
-
-      // 3. Trigger Rekognition multi-face scan with multi-photo count support
-      const scanResult = await apiService.scanAttendance(
-        token,
-        classId,
-        sessionId,
-        s3Key,
-        capturedPhotos.length // Pass count of captured photos for multi-photo merge
-      );
-
+      scanLock.current = false;
       onScanComplete(scanResult);
       handleClose();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Quét nhận diện lớp học thất bại');
     } finally {
+      scanLock.current = false;
       setIsScanning(false);
     }
   };
 
   const handleClose = () => {
+    if (scanLock.current) return;
     setCapturedPhotos([]);
     setError(null);
     onClose();

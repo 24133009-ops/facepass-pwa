@@ -14,22 +14,27 @@ Key Technical Implementations:
 import json
 import os
 import uuid
+import csv
+import io
 import boto3
 from botocore.config import Config
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from common.responses import success, error
 from common.auth import get_teacher_id, verify_class_ownership
 from common.log_utils import log_error
 from common import dynamodb as db
 from common import rekognition as rek
 from common import mailer
+from common import attendance as service
+from common.operations import RequestError, identifier, session_time_label
 
 AWS_REGION = os.environ.get("AWS_REGION", "ap-southeast-1")
 s3 = boto3.client(
     "s3",
     region_name=AWS_REGION,
     endpoint_url=f"https://s3.{AWS_REGION}.amazonaws.com",
-    config=Config(region_name=AWS_REGION, signature_version="s3v4")
+    config=Config(region_name=AWS_REGION, signature_version="s3v4", connect_timeout=2,
+                  read_timeout=4, retries={"total_max_attempts": 1})
 )
 PHOTO_BUCKET = os.environ.get("PHOTO_BUCKET", "")
 
@@ -63,8 +68,12 @@ def lambda_handler(event, context):
 
         # 1. GET Presigned POST Upload URL for Group Photo (<=5MB, image/jpeg)
         if path.endswith("/upload-url") and http_method == "GET":
-            sess_uuid = str(uuid.uuid4())[:8]
-            s3_key = f"{expected_prefix}{sess_uuid}.jpg"
+            query = event.get("queryStringParameters") or {}
+            sess_uuid = identifier(query.get("sessionId", str(uuid.uuid4())))
+            index = query.get("sampleIndex", "0")
+            if index not in ("0", "1", "2", "3"):
+                raise RequestError("Chỉ được quét tối đa 4 ảnh")
+            s3_key = f"{expected_prefix}{sess_uuid}/{index}.jpg"
             presigned_post = s3.generate_presigned_post(
                 Bucket=bucket_name,
                 Key=s3_key,
@@ -87,263 +96,15 @@ def lambda_handler(event, context):
         # 2. POST Scan Attendance Group Photo
         elif path.endswith("/scan") and http_method == "POST":
             body = json.loads(event.get("body", "{}"))
-            s3_key = body.get("s3Key")
-            sess_id = body.get("sessionId") or str(uuid.uuid4())[:8]
-
-            if not s3_key:
-                return error("Thiếu s3Key ảnh lớp học", 400)
-
-            # Enforce S3 prefix ownership
-            if not s3_key.startswith(expected_prefix):
-                return error("Khóa ảnh s3Key không hợp lệ hoặc không thuộc phạm vi lớp học được phân quyền", 403)
-
-            # Retrieve group photo bytes from S3
-            try:
-                s3_obj = s3.get_object(Bucket=PHOTO_BUCKET, Key=s3_key)
-                group_photo_bytes = s3_obj["Body"].read()
-            except Exception as e:
-                return error(f"Không thể đọc ảnh lớp học từ S3: {str(e)}", 404)
-
-            # Step 1: Detect all faces and crop with +20% padding using Pillow
-            cropped_faces = rek.detect_and_crop_all_faces(group_photo_bytes, padding_ratio=0.20)
-
-            # Step 2: Retrieve all enrolled students in class
-            all_students = db.get_students_by_class(class_id)
-            student_dict = {st["studentId"]: st for st in all_students}
-
-            # Step 3: Match each cropped face against Rekognition Collection
-            detected_matches = {} # studentId -> best match object
-            unknown_faces = []
-
-            for face in cropped_faces:
-                match = rek.search_face_in_collection(collection_id, face["croppedBytes"], threshold=80.0)
-                if match:
-                    st_id = match["studentId"]
-                    sim = match["similarity"]
-                    # Deduplicate: if duplicate detection, keep higher similarity
-                    if st_id not in detected_matches or sim > detected_matches[st_id]["similarity"]:
-                        detected_matches[st_id] = {
-                            "studentId": st_id,
-                            "similarity": sim,
-                            "boundingBox": face["boundingBox"]
-                        }
-                else:
-                    unknown_faces.append({
-                        "boundingBox": face["boundingBox"],
-                        "confidence": face["confidence"]
-                    })
-
-            # Step 4: Classify into Present (>=90%), Uncertain (80-90%), and Absent
-            present_list = []
-            uncertain_list = []
-            matched_ids = set()
-
-            for st_id, match_data in detected_matches.items():
-                st_info = student_dict.get(st_id, {})
-                full_name = st_info.get("fullName", st_id)
-                email = st_info.get("email", "")
-                sim = match_data["similarity"]
-                matched_ids.add(st_id)
-
-                record = {
-                    "studentId": st_id,
-                    "fullName": full_name,
-                    "email": email,
-                    "similarity": sim,
-                    "boundingBox": match_data["boundingBox"]
-                }
-
-                if sim >= 90.0:
-                    record["status"] = "present"
-                    present_list.append(record)
-                else:
-                    record["status"] = "uncertain"
-                    uncertain_list.append(record)
-
-            # Absent: enrolled students not matched
-            absent_list = []
-            for st in all_students:
-                st_id = st["studentId"]
-                if st_id not in matched_ids:
-                    absent_list.append({
-                        "studentId": st_id,
-                        "fullName": st.get("fullName", st_id),
-                        "email": st.get("email", ""),
-                        "status": "absent",
-                        "similarity": 0.0,
-                        "boundingBox": None
-                    })
-
-            # Save draft session in DynamoDB
-            db.save_session(class_id, sess_id, status="draft")
-
-            return success({
-                "sessionId": sess_id,
-                "classId": class_id,
-                "className": class_name,
-                "scannedAt": datetime.now().isoformat(),
-                "summary": {
-                    "totalEnrolled": len(all_students),
-                    "presentCount": len(present_list),
-                    "uncertainCount": len(uncertain_list),
-                    "absentCount": len(absent_list),
-                    "unknownCount": len(unknown_faces)
-                },
-                "present": present_list,
-                "uncertain": uncertain_list,
-                "absent": absent_list,
-                "unknowns": unknown_faces
-            })
+            return success(service.scan(body, class_id, class_info, expected_prefix, s3, bucket_name, context))
 
         # 3. POST Confirm Attendance & Dispatch Emails via Gmail SMTP
         elif "/confirm" in path and http_method == "POST":
             if not session_id:
                 return error("Thiếu sessionId", 400)
 
-            session_info = db.get_session(class_id, session_id)
-            if not session_info:
-                return error("Không tìm thấy buổi học", 404)
-
-            # Anti-duplicate check: prevent duplicate email dispatches
-            if session_info.get("status") == "confirmed" and session_info.get("emailsSentAt"):
-                return error("Buổi học này đã được xác nhận và đã gửi email cảnh báo trước đó.", 400)
-
-            body = json.loads(event.get("body", "{}"))
-            confirmed_records = body.get("records", [])
-            if not confirmed_records:
-                return error("Danh sách xác nhận không được để trống", 400)
-
-            # Validate that all studentIds belong to this class and statuses are valid
-            valid_students = db.get_students_by_class(class_id)
-            valid_student_ids = {st["studentId"] for st in valid_students}
-
-            for r in confirmed_records:
-                st_id = r.get("studentId")
-                status = r.get("status")
-                if not st_id or st_id not in valid_student_ids:
-                    return error(f"Sinh viên MSSV '{st_id}' không thuộc danh sách lớp học này", 400)
-                if status not in ("present", "absent", "uncertain"):
-                    return error(f"Trạng thái '{status}' của sinh viên {st_id} không hợp lệ", 400)
-
-            # MANDATORY RULE: Must resolve all 'uncertain' students before confirming
-            uncertain_records = [r for r in confirmed_records if r.get("status") == "uncertain"]
-            if uncertain_records:
-                return error(
-                    f"Không thể xác nhận buổi học khi vẫn còn {len(uncertain_records)} sinh viên ở nhóm 'Cần xác nhận'. "
-                    "Giảng viên vui lòng phân loại hết sang 'Có mặt' hoặc 'Vắng mặt' trước khi gửi thông báo.",
-                    400
-                )
-
-            # Check if any students already had emails sent in a previous partial execution (Anti-duplicate resume)
-            existing_records = db.get_session_attendance(session_id)
-            already_sent_ids = {
-                r["studentId"] for r in existing_records if r.get("emailStatus") == "sent"
-            }
-
-            now_iso = datetime.now().isoformat()
-            session_time_str = datetime.now().strftime("%H:%M ngày %d/%m/%Y")
-
-            # Initialize states: preserve 'sent' for already dispatched, 'pending' for unsent absent
-            for r in confirmed_records:
-                st_id = r.get("studentId")
-                if r.get("status") == "absent":
-                    if st_id in already_sent_ids:
-                        r["emailStatus"] = "sent"
-                        r["emailSentAt"] = next(
-                            (x.get("emailSentAt") for x in existing_records if x.get("studentId") == st_id),
-                            now_iso
-                        )
-                        r["emailError"] = None
-                    else:
-                        r["emailStatus"] = "pending"
-                        r["emailError"] = None
-                        r["emailSentAt"] = None
-                else:
-                    r["emailStatus"] = "none"
-                    r["emailError"] = None
-                    r["emailSentAt"] = None
-
-            # Persist initial attendance batch in DynamoDB before network calls
-            db.save_attendance_batch(session_id, confirmed_records)
-
-            # Filter absent students who still need email dispatch (skip already sent)
-            unsent_absents = [
-                r for r in confirmed_records if r.get("status") == "absent" and r.get("emailStatus") != "sent"
-            ]
-
-            sent_count = len(already_sent_ids)
-            failed_count = 0
-
-            # Establish single SMTP connection reused across all absent students
-            user, password = mailer.get_gmail_credentials()
-            smtp_server = mailer.create_smtp_connection(user, password) if (user and password) else None
-
-            try:
-                for r in unsent_absents:
-                    st_id = r.get("studentId")
-                    email = r.get("email", "").strip()
-                    name = r.get("fullName", st_id)
-
-                    if not email or "@" not in email:
-                        err_reason = "Email sinh viên không hợp lệ hoặc bị trống"
-                        r["emailStatus"] = "failed"
-                        r["emailError"] = err_reason
-                        r["emailSentAt"] = None
-                        failed_count += 1
-                        # Immediate checkpoint write to DynamoDB
-                        db.update_attendance_email_status(session_id, st_id, "failed", err_reason, None)
-                        continue
-
-                    # ATOMIC CONCURRENCY CHECK: Acquire lock for this student via DynamoDB ConditionExpression
-                    acquired = db.acquire_student_email_lock(session_id, st_id)
-                    if not acquired:
-                        # Another concurrent execution already claimed this student
-                        continue
-
-                    try:
-                        ok, err_msg = mailer.send_absence_warning(
-                            student_email=email,
-                            student_name=name,
-                            student_id=st_id,
-                            class_name=class_name,
-                            session_time=session_time_str,
-                            server=smtp_server
-                        )
-                    except Exception as e:
-                        ok = False
-                        err_msg = f"Lỗi gửi email: {str(e)}"
-
-                    # Immediate checkpoint write to DynamoDB after each individual send
-                    if ok:
-                        r["emailStatus"] = "sent"
-                        r["emailSentAt"] = now_iso
-                        r["emailError"] = None
-                        sent_count += 1
-                        db.update_attendance_email_status(session_id, st_id, "sent", None, now_iso)
-                    else:
-                        err_reason = err_msg or "Lỗi gửi máy chủ mail"
-                        r["emailStatus"] = "failed"
-                        r["emailError"] = err_reason
-                        r["emailSentAt"] = None
-                        failed_count += 1
-                        db.update_attendance_email_status(session_id, st_id, "failed", err_reason, None)
-            finally:
-                if smtp_server:
-                    try:
-                        smtp_server.quit()
-                    except Exception:
-                        pass
-
-            # Mark session confirmed and record email dispatch timestamp
-            db.mark_session_confirmed(class_id, session_id, emails_sent_at=now_iso)
-
-            return success({
-                "message": f"Điểm danh buổi học {session_id} đã được xác nhận chính thức",
-                "sessionStatus": "confirmed",
-                "emailsDispatched": sent_count,
-                "emailsFailed": failed_count,
-                "records": confirmed_records
-            })
+            body = json.loads(event.get("body") or "{}")
+            return success(service.confirm(body, class_id, session_id, class_info, teacher_id, context))
 
         # 4. POST Retry Absence Email for a Student
         elif "/retry-email" in path and http_method == "POST":
@@ -354,6 +115,8 @@ def lambda_handler(event, context):
             session_info = db.get_session(class_id, session_id)
             if not session_info:
                 return error("Không tìm thấy buổi học thuộc lớp này", 404)
+            if session_info.get("status") != "confirmed":
+                return error("Chỉ gửi email sau khi điểm danh đã được xác nhận", 409)
 
             body = json.loads(event.get("body", "{}"))
             student_id = body.get("studentId")
@@ -378,23 +141,30 @@ def lambda_handler(event, context):
                 if locked_at_str:
                     try:
                         locked_time = datetime.fromisoformat(locked_at_str)
-                        if datetime.now() - locked_time < timedelta(seconds=120):
+                        if locked_time.tzinfo is None:
+                            locked_time = locked_time.replace(tzinfo=timezone.utc)
+                        if datetime.now(timezone.utc) - locked_time < timedelta(seconds=120):
                             return error("Email đang được xử lý gửi, vui lòng đợi hết thời hạn khóa (120 giây) trước khi thử lại", 409)
                     except Exception:
                         pass
 
+            if target.get("emailStatus") == "delivery_unknown":
+                return error("Cần kiểm tra hộp thư và đối soát lần gửi chưa rõ kết quả trước khi gửi lại", 409)
+
             if target.get("emailStatus") not in ("failed", "processing", "pending"):
                 return error("Chỉ có thể gửi lại email cho sinh viên có trạng thái gửi thất bại (failed) hoặc quá hạn khóa", 400)
 
-            # Atomically acquire lock
+            # Resolve the recipient from the current authorized roster.
+            student = db.get_student(class_id, student_id)
+            if not student or student.get("dataState"):
+                return error("Hồ sơ sinh viên đã xóa hoặc đang được xóa; không gửi email", 409)
             acquired = db.acquire_student_email_lock(session_id, student_id)
             if not acquired:
                 return error("Không thể giành khóa gửi email: đang có tiến trình khác xử lý", 409)
-
-            email = target.get("email", "").strip()
-            name = target.get("fullName", student_id)
-            session_time_str = datetime.now().strftime("%H:%M ngày %d/%m/%Y")
-            now_iso = datetime.now().isoformat()
+            email = student.get("email", "").strip()
+            name = student.get("fullName", student_id)
+            session_time_str = session_time_label(session_info.get("startedAt", ""))
+            now_iso = datetime.now(timezone.utc).isoformat()
 
             if not email or "@" not in email:
                 err_msg = "Email sinh viên không hợp lệ hoặc bị trống"
@@ -409,9 +179,14 @@ def lambda_handler(event, context):
                     class_name=class_name,
                     session_time=session_time_str
                 )
+            except mailer.DeliveryUncertain:
+                db.update_attendance_email_status(session_id, student_id, "delivery_unknown",
+                    "SMTP bị ngắt; cần kiểm tra hộp thư trước khi gửi lại", None)
+                return error("Chưa rõ kết quả gửi; cần đối soát hộp thư", 409)
             except Exception as e:
                 ok = False
-                err_msg = f"Lỗi gửi email: {str(e)}"
+                log_error("RETRY_EMAIL_ERROR", e, context)
+                err_msg = "Dịch vụ email tạm thời gặp lỗi"
 
             if ok:
                 db.update_attendance_email_status(session_id, student_id, "sent", None, now_iso)
@@ -430,9 +205,17 @@ def lambda_handler(event, context):
         elif "/export" in path and http_method == "GET":
             if not session_id:
                 return error("Thiếu sessionId", 400)
+            session = db.get_session(class_id, session_id)
+            if not session:
+                return error("Không tìm thấy buổi học thuộc lớp này", 404)
+            if session.get("status") != "confirmed":
+                return error("Chỉ xuất báo cáo chính thức sau khi xác nhận điểm danh", 409)
 
             records = db.get_session_attendance(session_id)
-            csv_lines = ["MSSV,Ho va Ten,Email,Trang Thai,Do Tuong Dong,Xac Nhan Boi,Thoi Gian"]
+            output = io.StringIO()
+            output.write("\ufeff")
+            writer = csv.writer(output)
+            writer.writerow(["MSSV", "Ho va Ten", "Email", "Trang Thai", "Do Tuong Dong", "Xac Nhan Boi", "Thoi Gian"])
             for r in records:
                 st_id = r.get("studentId", "")
                 name = r.get("fullName", "")
@@ -441,11 +224,13 @@ def lambda_handler(event, context):
                 sim = r.get("similarity", "0")
                 conf_by = r.get("confirmedBy", "")
                 ts = r.get("updatedAt", "")
-                csv_lines.append(f'"{st_id}","{name}","{email}","{st}","{sim}%","{conf_by}","{ts}"')
+                cells = [str(value) for value in (st_id, name, email, st, f"{sim}%", conf_by, ts)]
+                writer.writerow(["'" + value if value.startswith(("=", "+", "-", "@", "\t", "\r", "\n"))
+                                  else value for value in cells])
 
             return success({
                 "sessionId": session_id,
-                "csv": "\n".join(csv_lines)
+                "csv": output.getvalue()
             })
 
         # 6. GET All Sessions of a Class for Attendance History
@@ -455,6 +240,9 @@ def lambda_handler(event, context):
             for s in sessions:
                 s_id = s.get("sessionId")
                 recs = db.get_session_attendance(s_id)
+                if not recs and s.get("status") == "draft":
+                    scanned = s.get("scanResult", {})
+                    recs = [r for group in ("present", "uncertain", "absent") for r in scanned.get(group, [])]
                 present_c = sum(1 for r in recs if r.get("status") == "present")
                 absent_c = sum(1 for r in recs if r.get("status") == "absent")
                 session_list.append({
@@ -474,6 +262,10 @@ def lambda_handler(event, context):
 
         return error(f"Unsupported path or method {http_method} {path}", 404)
 
+    except RequestError as exc:
+        return error(str(exc), exc.status)
+    except (ValueError, TypeError, AttributeError):
+        return error("Dữ liệu yêu cầu không hợp lệ", 400)
     except Exception as e:
         log_error("ATTENDANCE_ERROR", e, context)
-        return error(str(e), 500)
+        return error("Dịch vụ điểm danh tạm thời gặp lỗi; không kết luận sinh viên vắng. Vui lòng thử lại.", 503)

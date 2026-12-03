@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { ShieldCheck, CheckCircle2, AlertCircle, Trash2, Sparkles } from 'lucide-react';
 import { StudentItem } from '../../types';
 import { apiService } from '../../services/api';
@@ -32,11 +32,15 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const operationRef = useRef<string | null>(null);
+  const submitLock = useRef(false);
   const activeStep = successMessage ? 3 : consentAgreed ? 2 : 1;
 
   if (!isOpen || !student) return null;
 
   const handleCapturePhoto = (result: CompressedImageResult) => {
+    if (submitLock.current) return;
+    operationRef.current = null;
     setError(null);
     if (capturedPhotos.length >= 3) {
       setError('Đã chụp đủ tối đa 3 ảnh mẫu cho sinh viên');
@@ -46,12 +50,14 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({
   };
 
   const handleRemovePhoto = (index: number) => {
+    if (submitLock.current) return;
+    operationRef.current = null;
     setCapturedPhotos((prev) => prev.filter((_, i) => i !== index));
     setError(null);
   };
 
   const handleCompleteEnrollment = async () => {
-    if (!token) return;
+    if (!token || submitLock.current) return;
     if (!consentAgreed) {
       setError('Bắt buộc phải đồng ý với cam kết sinh trắc học trước khi đăng ký.');
       return;
@@ -61,35 +67,31 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({
       return;
     }
 
+    submitLock.current = true;
     setIsSubmitting(true);
     setError(null);
 
     try {
       const consentTimestamp = new Date().toISOString();
 
-      // 1. Get Presigned POST Upload URL
-      const { presignedPost, s3Key } = await apiService.getEnrollmentUploadUrl(
-        token,
-        classId,
-        student.studentId
-      );
-
-      // 2. Upload primary compressed JPEG image using FormData (Server fields first, 'file' last)
-      const primaryPhoto = capturedPhotos[0];
-      await apiService.uploadToPresignedPost(presignedPost, primaryPhoto.blob);
-
-      // 3. Process Face Indexing & Purge Raw Photo
+      const operationId = operationRef.current ?? crypto.randomUUID();
+      operationRef.current = operationId;
+      const keys: string[] = [];
+      for (const [index, photo] of capturedPhotos.entries()) {
+        const { presignedPost, s3Key } = await apiService.getEnrollmentUploadUrl(
+          token, classId, student.studentId, operationId, index
+        );
+        await apiService.uploadToPresignedPost(presignedPost, photo.blob);
+        keys.push(s3Key);
+      }
       const res = await apiService.processEnrollment(
-        token,
-        classId,
-        student.studentId,
-        consentAgreed,
-        consentTimestamp,
-        s3Key
+        token, classId, student.studentId, consentAgreed, consentTimestamp, keys, operationId
       );
 
       setSuccessMessage(
-        `${res.message}. Vector đặc trưng đã được lưu vào Rekognition và ảnh gốc đã được hủy an toàn khỏi S3.`
+        res.rawPhotoPurged
+          ? `${res.message}. Ảnh gốc đã được xóa khỏi S3.`
+          : `${res.message}. Chưa xác minh xóa hết ảnh gốc; cần kiểm tra S3 theo chính sách lưu giữ.`
       );
 
       setTimeout(() => {
@@ -99,11 +101,14 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Đăng ký khuôn mặt thất bại');
     } finally {
+      submitLock.current = false;
       setIsSubmitting(false);
     }
   };
 
   const handleClose = () => {
+    if (submitLock.current) return;
+    operationRef.current = null;
     setConsentAgreed(false);
     setCapturedPhotos([]);
     setError(null);
@@ -197,7 +202,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({
             <span className="text-xs text-slate-700 leading-relaxed">
               Tôi xác nhận sinh viên <strong>đủ 18 tuổi</strong> (hoặc đã có sự đồng ý của người giám hộ), 
               <strong> tự nguyện đồng ý</strong> cho hệ thống trích xuất và lưu trữ đặc trưng khuôn mặt (vector embedding) 
-              để phục vụ điểm danh tự động, và hiểu rõ <strong>có thể yêu cầu xóa vĩnh viễn dữ liệu</strong> bất kỳ lúc nào theo chuẩn GDPR.
+              để phục vụ điểm danh tự động, và hiểu rõ <strong>có thể yêu cầu xóa dữ liệu khuôn mặt</strong> qua giảng viên. Lịch sử điểm danh được giữ theo chính sách học vụ; đây chưa phải chứng nhận tuân thủ GDPR.
             </span>
           </label>
         </div>

@@ -11,10 +11,12 @@ import io
 import os
 import boto3
 from PIL import Image
+from botocore.config import Config
 from typing import List, Dict, Any, Tuple, Optional
 from common.log_utils import log_error
 
-rekognition = boto3.client("rekognition", region_name=os.environ.get("AWS_REGION", "ap-southeast-1"))
+rekognition = boto3.client("rekognition", region_name=os.environ.get("AWS_REGION", "ap-southeast-1"),
+    config=Config(connect_timeout=2, read_timeout=4, retries={"total_max_attempts": 1}))
 
 def create_class_collection(collection_id: str) -> bool:
     try:
@@ -74,6 +76,8 @@ def index_student_face(collection_id: str, student_id: str, image_bytes: bytes) 
     
     face_records = index_res.get("FaceRecords", [])
     face_ids = [record["Face"]["FaceId"] for record in face_records]
+    if not face_ids:
+        return [], "Rekognition từ chối ảnh mẫu. Vui lòng chụp lại ảnh rõ hơn."
     return face_ids, ""
 
 def delete_student_faces_from_collection(collection_id: str, face_ids: List[str]) -> bool:
@@ -183,5 +187,7 @@ def search_face_in_collection(collection_id: str, face_bytes: bytes, threshold: 
             }
     except Exception as e:
         log_error("REKOGNITION_WARN", e)
+        # A service failure is not evidence that a student is absent.
+        raise
     return None
 

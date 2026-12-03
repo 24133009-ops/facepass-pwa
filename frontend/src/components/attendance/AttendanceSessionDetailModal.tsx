@@ -123,6 +123,7 @@ export const AttendanceSessionDetailModal: React.FC<AttendanceSessionDetailModal
   const attendanceRate =
     records.length > 0 ? Math.round((presentRecords.length / records.length) * 100) : 0;
   const isConfirmed = session.status === 'confirmed';
+  const hasResult = session.status === 'draft' || isConfirmed;
 
   const getInitials = (name: string): string => {
     const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -135,7 +136,7 @@ export const AttendanceSessionDetailModal: React.FC<AttendanceSessionDetailModal
   const confirmedSentCount = absentRecords.filter((r) => r.emailStatus === 'sent').length;
   const failedEmailCount = absentRecords.filter((r) => r.emailStatus === 'failed').length;
   const pendingEmailCount = absentRecords.filter(
-    (r) => !r.emailStatus || r.emailStatus === 'pending'
+    (r) => !r.emailStatus || r.emailStatus === 'pending' || r.emailStatus === 'processing' || r.emailStatus === 'delivery_unknown'
   ).length;
 
   return (
@@ -172,7 +173,7 @@ export const AttendanceSessionDetailModal: React.FC<AttendanceSessionDetailModal
                   : 'text-amber-700 bg-amber-50 border border-amber-200/80'
               }`}
             >
-              {isConfirmed ? 'Đã xác nhận chính thức' : 'Bản nháp'}
+              {isConfirmed ? 'Đã xác nhận chính thức' : session.status === 'scan_failed' ? 'Quét thất bại; chưa có kết luận điểm danh' : session.status === 'scanning' ? 'Quét chưa hoàn tất' : session.status === 'confirming' ? 'Đang chốt' : 'Bản nháp'}
             </span>
           </div>
 
@@ -239,7 +240,7 @@ export const AttendanceSessionDetailModal: React.FC<AttendanceSessionDetailModal
               </svg>
               <div className="absolute flex flex-col items-center">
                 <span className="text-xs font-black text-slate-800 leading-none">
-                  {attendanceRate}%
+                  {hasResult ? `${attendanceRate}%` : '—'}
                 </span>
                 <span className="text-[8px] font-medium text-slate-400">có mặt</span>
               </div>
@@ -249,19 +250,19 @@ export const AttendanceSessionDetailModal: React.FC<AttendanceSessionDetailModal
               <div className="p-2 bg-white rounded-xl border border-slate-200/90 shadow-sm">
                 <span className="text-slate-500 text-[11px]">Sĩ số</span>
                 <p className="font-extrabold text-slate-900 text-sm mt-0.5">
-                  {records.length}
+                  {hasResult ? records.length : '—'}
                 </p>
               </div>
               <div className="p-2 bg-emerald-50/80 rounded-xl border border-emerald-200/90 shadow-sm">
                 <span className="text-emerald-700 text-[11px]">Có mặt</span>
                 <p className="font-extrabold text-emerald-700 text-sm mt-0.5">
-                  {presentRecords.length}
+                  {hasResult ? presentRecords.length : '—'}
                 </p>
               </div>
               <div className="p-2 bg-rose-50/80 rounded-xl border border-rose-200/90 shadow-sm">
                 <span className="text-rose-700 text-[11px]">Vắng</span>
                 <p className="font-extrabold text-rose-700 text-sm mt-0.5">
-                  {absentRecords.length}
+                  {hasResult ? absentRecords.length : '—'}
                 </p>
               </div>
             </div>
@@ -273,7 +274,7 @@ export const AttendanceSessionDetailModal: React.FC<AttendanceSessionDetailModal
           <div className="flex items-center justify-between text-xs font-semibold text-slate-600 px-1">
             <span>DANH SÁCH CHI TIẾT ({records.length})</span>
             <span className="text-emerald-600 font-medium">
-              Tỷ lệ có mặt: {attendanceRate}%
+              Tỷ lệ có mặt: {hasResult ? `${attendanceRate}%` : '—'}
             </span>
           </div>
 
@@ -382,13 +383,13 @@ export const AttendanceSessionDetailModal: React.FC<AttendanceSessionDetailModal
                       ) : (
                         <div className="flex items-center gap-1 text-[11px] font-medium text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
                           <Clock className="w-3 h-3 text-amber-600 shrink-0" />
-                          <span>Chờ xác nhận</span>
+                          <span>{st.emailStatus === 'delivery_unknown' ? 'Cần đối soát hộp thư' : 'Chờ gửi'}</span>
                         </div>
                       )}
                     </div>
 
                     {/* Retry Button: visible when failed or when processing lock has expired (>120s) */}
-                    {(st.emailStatus === 'failed' || (st.emailStatus === 'processing' && (!st.lockedAt || (Date.now() - new Date(st.lockedAt).getTime() > 120 * 1000)))) && (
+                    {(st.emailStatus === 'pending' || st.emailStatus === 'failed' || (st.emailStatus === 'processing' && (!st.lockedAt || (Date.now() - new Date(st.lockedAt).getTime() > 120 * 1000)))) && (
                       <button
                         type="button"
                         disabled={retryingId === st.studentId}
@@ -415,6 +416,7 @@ export const AttendanceSessionDetailModal: React.FC<AttendanceSessionDetailModal
           <Button
             type="button"
             onClick={handleDownloadCsv}
+            disabled={!isConfirmed}
             size="lg"
             className="bg-emerald-600 hover:bg-emerald-700 shadow-md shadow-emerald-600/30 font-bold"
           >

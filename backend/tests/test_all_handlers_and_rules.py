@@ -29,6 +29,19 @@ from common import dynamodb as db
 
 class TestAllHandlersAndRules(unittest.TestCase):
 
+    def setUp(self):
+        # New repository operations are tested with conditional-write assertions in
+        # test_predeploy_hardening; these handler tests remain network independent.
+        for name in ("begin_enrollment", "checkpoint_enrollment", "finish_enrollment",
+                     "fail_enrollment", "claim_student_deletion", "claim_confirmation"):
+            patcher = patch.object(db, name, return_value=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch.object(db, "get_student", side_effect=lambda class_id, student_id:
+            {"studentId": student_id, "fullName": student_id, "email": "student@example.com"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     # =========================================================================
     # 1. Ownership 403 Verification on ALL 4 Handlers
     # =========================================================================
@@ -466,7 +479,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/confirm",
             "requestContext": {"http": {"method": "POST"}},
-            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
+            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"},
             "body": json.dumps({
                 "records": [
                     {"studentId": "SV01", "status": "present"},
@@ -495,7 +508,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/confirm",
             "requestContext": {"http": {"method": "POST"}},
-            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
+            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"},
             "body": json.dumps({"records": [{"studentId": "SV01", "status": "present"}]})
         }
         res = attendance_handler.lambda_handler(event, None)
@@ -607,7 +620,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/confirm",
             "requestContext": {"http": {"method": "POST"}},
-            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
+            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"},
             "body": json.dumps({"records": [{"studentId": "HACKER_SV", "status": "present"}]})
         }
         res = attendance_handler.lambda_handler(event, None)
@@ -625,7 +638,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/confirm",
             "requestContext": {"http": {"method": "POST"}},
-            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
+            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"},
             "body": json.dumps({"records": [{"studentId": "SV01", "status": "tampered_status"}]})
         }
         res = attendance_handler.lambda_handler(event, None)
@@ -637,7 +650,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
     @patch("handlers.attendance_handler.db.get_session_attendance")
     def test_retry_email_checks_ownership_and_fails_if_already_sent_400(self, mock_get_att, mock_get_sess, mock_verify):
         mock_verify.return_value = (True, {"classId": "cls-01", "name": "Cloud Computing"})
-        mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01"}
+        mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"}
         mock_get_att.return_value = [
             {"studentId": "SV02", "status": "absent", "emailStatus": "sent"}
         ]
@@ -645,7 +658,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/retry-email",
             "requestContext": {"http": {"method": "POST"}},
-            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
+            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"},
             "body": json.dumps({"studentId": "SV02"})
         }
         res = attendance_handler.lambda_handler(event, None)
@@ -657,7 +670,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
     @patch("handlers.attendance_handler.db.get_session_attendance")
     def test_retry_email_fails_if_not_failed_status_400(self, mock_get_att, mock_get_sess, mock_verify):
         mock_verify.return_value = (True, {"classId": "cls-01", "name": "Cloud Computing"})
-        mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01"}
+        mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"}
         mock_get_att.return_value = [
             {"studentId": "SV02", "status": "absent", "emailStatus": "none"}
         ]
@@ -665,7 +678,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/retry-email",
             "requestContext": {"http": {"method": "POST"}},
-            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
+            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"},
             "body": json.dumps({"studentId": "SV02"})
         }
         res = attendance_handler.lambda_handler(event, None)
@@ -680,7 +693,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
     @patch("handlers.attendance_handler.db.update_attendance_email_status")
     def test_attendance_retry_email_success(self, mock_update, mock_send, mock_acquire_lock, mock_get_att, mock_get_sess, mock_verify):
         mock_verify.return_value = (True, {"classId": "cls-01", "name": "Cloud Computing"})
-        mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01"}
+        mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"}
         mock_get_att.return_value = [
             {"studentId": "SV02", "fullName": "Tran Thi B", "email": "b@student.edu.vn", "status": "absent", "emailStatus": "failed"}
         ]
@@ -690,7 +703,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/retry-email",
             "requestContext": {"http": {"method": "POST"}},
-            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
+            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"},
             "body": json.dumps({"studentId": "SV02"})
         }
         res = attendance_handler.lambda_handler(event, None)
@@ -709,21 +722,21 @@ class TestAllHandlersAndRules(unittest.TestCase):
         self, mock_update, mock_send, mock_acquire_lock, mock_get_att, mock_get_sess, mock_verify
     ):
         """Tests that retry-email blocks fresh processing lock (<120s) and allows reclaiming expired lock (>120s)."""
-        from datetime import datetime, timedelta
+        from datetime import datetime, timedelta, timezone
         mock_verify.return_value = (True, {"classId": "cls-01", "name": "Cloud Computing"})
-        mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01"}
+        mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"}
         mock_send.return_value = (True, None)
         mock_acquire_lock.return_value = True
 
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/retry-email",
             "requestContext": {"http": {"method": "POST"}},
-            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
+            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"},
             "body": json.dumps({"studentId": "SV02"})
         }
 
         # Case 1: Fresh processing lock (locked 10s ago) -> BLOCKED with 409
-        fresh_lock = (datetime.now() - timedelta(seconds=10)).isoformat()
+        fresh_lock = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
         mock_get_att.return_value = [
             {"studentId": "SV02", "fullName": "Tran Thi B", "email": "b@student.edu.vn", "status": "absent", "emailStatus": "processing", "lockedAt": fresh_lock}
         ]
@@ -733,7 +746,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         mock_send.assert_not_called()
 
         # Case 2: Expired processing lock (locked 150s ago, Lambda died mid-execution) -> ALLOWED
-        expired_lock = (datetime.now() - timedelta(seconds=150)).isoformat()
+        expired_lock = (datetime.now(timezone.utc) - timedelta(seconds=150)).isoformat()
         mock_get_att.return_value = [
             {"studentId": "SV02", "fullName": "Tran Thi B", "email": "b@student.edu.vn", "status": "absent", "emailStatus": "processing", "lockedAt": expired_lock}
         ]
@@ -782,7 +795,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/confirm",
             "requestContext": {"http": {"method": "POST"}},
-            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
+            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"},
             "body": json.dumps({
                 "records": [
                     {"studentId": "SV01", "status": "present"},
@@ -792,9 +805,9 @@ class TestAllHandlersAndRules(unittest.TestCase):
             })
         }
 
-        # Run 1 throws halfway inside Lambda, handler catches and returns 500
+        # An interrupted dependency is now reported as retryable service failure.
         res1 = attendance_handler.lambda_handler(event, None)
-        self.assertEqual(res1["statusCode"], 500)
+        self.assertEqual(res1["statusCode"], 503)
 
         # Assert SV02 was immediately checkpointed as 'sent' in DynamoDB before SV03 crashed
         mock_update.assert_any_call("sess-01", "SV02", "sent", None, unittest.mock.ANY)
@@ -856,7 +869,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/confirm",
             "requestContext": {"http": {"method": "POST"}},
-            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
+            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"},
             "body": json.dumps({
                 "records": [
                     {"studentId": "SV01", "status": "present"},
@@ -902,7 +915,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/confirm",
             "requestContext": {"http": {"method": "POST"}},
-            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
+            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"},
             "body": json.dumps({
                 "records": [
                     {"studentId": "SV01", "status": "present"},
@@ -951,7 +964,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/confirm",
             "requestContext": {"http": {"method": "POST"}},
-            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
+            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"},
             "body": json.dumps({
                 "records": [
                     {"studentId": "SV01", "status": "absent", "email": "a@student.edu.vn"}
@@ -978,7 +991,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         self, mock_send, mock_update, mock_acquire_lock, mock_get_att, mock_get_sess, mock_verify
     ):
         mock_verify.return_value = (True, {"classId": "cls-01", "name": "Cloud Computing"})
-        mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01"}
+        mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"}
         mock_get_att.return_value = [
             {"studentId": "SV01", "fullName": "Nguyen Van A", "email": "a@student.edu.vn", "status": "absent", "emailStatus": "failed"}
         ]
@@ -988,7 +1001,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/retry-email",
             "requestContext": {"http": {"method": "POST"}},
-            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
+            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"},
             "body": json.dumps({"studentId": "SV01"})
         }
 
@@ -1022,7 +1035,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/confirm",
             "requestContext": {"http": {"method": "POST"}},
-            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
+            "pathParameters": {"classId": "cls-01", "sessionId": "sess-01", "status": "confirmed"},
             "body": json.dumps({
                 "records": [
                     {"studentId": "SV01", "status": "absent", "email": "a@student.edu.vn"}
@@ -1075,7 +1088,7 @@ class TestMailerSmtpAndSsm(unittest.TestCase):
         self.assertEqual(res["success"], 2)
         self.assertEqual(res["failed"], 0)
 
-        mock_smtp_cls.assert_called_once_with("smtp.gmail.com", 587, timeout=10)
+        mock_smtp_cls.assert_called_once_with("smtp.gmail.com", 587, timeout=3)
         mock_smtp_inst.starttls.assert_called_once()
         mock_smtp_inst.login.assert_called_once_with("test@gmail.com", "abcd-efgh-ijkl-mnop")
         self.assertEqual(mock_smtp_inst.send_message.call_count, 2)
@@ -1093,17 +1106,12 @@ class TestMailerSmtpAndSsm(unittest.TestCase):
         mock_server = MagicMock()
         mock_server.send_message.side_effect = TimeoutError("SMTP read/write timeout")
 
-        ok, err = mailer.send_absence_warning(
-            student_email="student@school.edu.vn",
-            student_name="Nguyen Van A",
-            student_id="SV01",
-            class_name="Cloud Computing",
-            session_time="08:00 07/11/2026",
-            server=mock_server
-        )
-        self.assertFalse(ok)
-        self.assertIn("Lỗi gửi SMTP", err)
-        self.assertIn("timeout", err)
+        # A connection lost during DATA may already have delivered the email.
+        with self.assertRaises(mailer.DeliveryUncertain):
+            mailer.send_absence_warning(
+                student_email="student@school.edu.vn", student_name="Nguyen Van A",
+                student_id="SV01", class_name="Cloud Computing",
+                session_time="08:00 07/11/2026", server=mock_server)
 
     @patch("common.mailer.get_gmail_credentials")
     def test_send_absence_warning_malicious_email_rejected(self, mock_get_creds):

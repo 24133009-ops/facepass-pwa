@@ -469,7 +469,7 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
               <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
               <p className="font-bold text-emerald-950 text-sm">Điểm danh đã được khóa thành công!</p>
               <p className="text-xs text-emerald-800">
-                Đã gửi thông báo cảnh báo tới máy chủ mail cho <strong>{confirmResult.emailsDispatched}</strong> sinh viên vắng mặt.
+                {confirmResult.message} Xem lịch sử để xử lý email còn chờ hoặc gửi lỗi.
               </p>
             </div>
           ) : (

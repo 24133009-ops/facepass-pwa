@@ -47,7 +47,7 @@ export interface AttendanceRecord {
     Left: number;
     Top: number;
   } | null;
-  emailStatus?: 'sent' | 'failed' | 'pending' | 'processing';
+  emailStatus?: 'sent' | 'failed' | 'pending' | 'processing' | 'delivery_unknown';
   emailError?: string;
   emailSentAt?: string;
   lockedAt?: string;
@@ -63,12 +63,14 @@ export interface UnknownFace {
   } | null;
 }
 
+export type SessionStatus = 'draft' | 'confirmed' | 'scanning' | 'scan_failed' | 'confirming';
+
 export interface AttendanceSession {
   sessionId: string;
   classId: string;
   className: string;
   startedAt?: string;
-  status: 'draft' | 'confirmed';
+  status: SessionStatus;
   emailsSentAt?: string | null;
 }
 
@@ -102,7 +104,7 @@ export interface SessionHistoryItem {
   classId: string;
   className: string;
   startedAt: string;
-  status: 'confirmed' | 'draft';
+  status: SessionStatus;
   totalStudents: number;
   presentCount: number;
   absentCount: number;

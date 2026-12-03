@@ -11,18 +11,21 @@ import os
 import re
 import ssl
 import smtplib
+import socket
 import boto3
+from botocore.config import Config
 from email.message import EmailMessage
 from email.headerregistry import Address
 from typing import List, Dict, Any, Optional, Tuple
 from common.validators import is_valid_email
 from common.log_utils import log_error
 
-ssm = boto3.client("ssm", region_name=os.environ.get("AWS_REGION", "ap-southeast-1"))
+ssm = boto3.client("ssm", region_name=os.environ.get("AWS_REGION", "ap-southeast-1"),
+    config=Config(connect_timeout=2, read_timeout=3, retries={"total_max_attempts": 1}))
 
 SMTP_SERVER = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
 SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
-SMTP_TIMEOUT = int(os.environ.get("SMTP_TIMEOUT", "10"))
+SMTP_TIMEOUT = int(os.environ.get("SMTP_TIMEOUT", "3"))
 GMAIL_USER_PARAM = os.environ.get("GMAIL_USER_PARAM", "/facepass/gmail/username")
 GMAIL_APP_PASSWORD_PARAM = os.environ.get("GMAIL_APP_PASSWORD_PARAM", "/facepass/gmail/app_password")
 
@@ -42,6 +45,10 @@ Bộ môn Công nghệ Thông tin - Giảng viên phụ trách lớp.
 # In-memory cold-start cache
 _cached_gmail_user: Optional[str] = None
 _cached_gmail_password: Optional[str] = None
+
+
+class DeliveryUncertain(Exception):
+    """Connection lost while sending: SMTP may already have accepted the message."""
 
 def get_gmail_credentials() -> Tuple[str, str]:
     """Retrieves Gmail credentials from SSM Parameter Store (SecureString) once per container."""
@@ -77,6 +84,7 @@ def create_smtp_connection(user: str, password: str) -> Optional[smtplib.SMTP]:
     if not user or not password:
         return None
 
+    server = None
     try:
         tls_context = ssl.create_default_context()
         server = smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=SMTP_TIMEOUT)
@@ -85,6 +93,8 @@ def create_smtp_connection(user: str, password: str) -> Optional[smtplib.SMTP]:
         return server
     except Exception as e:
         log_error("SMTP_ERROR", e)
+        if server:
+            server.close()
         return None
 
 def send_absence_warning(
@@ -142,9 +152,12 @@ def send_absence_warning(
         msg.set_content(body_text)
         active_server.send_message(msg)
         return True, None
+    except (socket.timeout, OSError, smtplib.SMTPServerDisconnected) as e:
+        log_error("SMTP_DELIVERY_UNCERTAIN", e)
+        raise DeliveryUncertain() from e
     except Exception as e:
         log_error("SMTP_SEND_ERROR", e)
-        return False, f"Lỗi gửi SMTP: {str(e)}"
+        return False, "Máy chủ SMTP từ chối email; hãy kiểm tra cấu hình và địa chỉ nhận"
     finally:
         if should_close and active_server:
             try:

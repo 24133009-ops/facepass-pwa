@@ -1,10 +1,14 @@
 """DynamoDB repository layer for Classes, Students, Sessions, and Attendance."""
 import os
 import boto3
-from datetime import datetime, timedelta
+from botocore.config import Config
+from decimal import Decimal
+import json
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Optional, Any
 
-dynamodb = boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION", "ap-southeast-1"))
+dynamodb = boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION", "ap-southeast-1"),
+    config=Config(connect_timeout=2, read_timeout=3, retries={"total_max_attempts": 1}))
 
 CLASSES_TABLE_NAME = os.environ.get("CLASSES_TABLE", "facepass-classes-prod")
 STUDENTS_TABLE_NAME = os.environ.get("STUDENTS_TABLE", "facepass-students-prod")
@@ -16,16 +20,35 @@ students_tbl = dynamodb.Table(STUDENTS_TABLE_NAME)
 sessions_tbl = dynamodb.Table(SESSIONS_TABLE_NAME)
 attendance_tbl = dynamodb.Table(ATTENDANCE_TABLE_NAME)
 
+
+def _all_items(table, operation, **kwargs):
+    items = []
+    while True:
+        response = getattr(table, operation)(**kwargs)
+        items.extend(response.get("Items", []))
+        if not response.get("LastEvaluatedKey"):
+            return items
+        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+
+def _conditional_update(table, **kwargs):
+    try:
+        table.update_item(**kwargs)
+        return True
+    except Exception as exc:
+        if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+
 # -----------------------------------------------------------------------------
 # Classes Repository
 # -----------------------------------------------------------------------------
 def get_classes_by_teacher(teacher_id: str) -> List[Dict[str, Any]]:
     # Scan with filter on teacherId (small dataset per school)
-    response = classes_tbl.scan(
+    return _all_items(classes_tbl, "scan",
         FilterExpression="teacherId = :t",
         ExpressionAttributeValues={":t": teacher_id}
     )
-    return response.get("Items", [])
 
 def get_class(class_id: str) -> Optional[Dict[str, Any]]:
     res = classes_tbl.get_item(Key={"classId": class_id})
@@ -37,7 +60,7 @@ def create_class(class_id: str, name: str, teacher_id: str, collection_id: str) 
         "name": name,
         "teacherId": teacher_id,
         "collectionId": collection_id,
-        "createdAt": datetime.now().isoformat()
+        "createdAt": datetime.now(timezone.utc).isoformat()
     }
     classes_tbl.put_item(
         Item=item,
@@ -56,14 +79,13 @@ def delete_class(class_id: str):
 # Students Repository
 # -----------------------------------------------------------------------------
 def get_students_by_class(class_id: str) -> List[Dict[str, Any]]:
-    res = students_tbl.query(
+    return _all_items(students_tbl, "query", ConsistentRead=True,
         KeyConditionExpression="classId = :c",
         ExpressionAttributeValues={":c": class_id}
     )
-    return res.get("Items", [])
 
 def get_student(class_id: str, student_id: str) -> Optional[Dict[str, Any]]:
-    res = students_tbl.get_item(Key={"classId": class_id, "studentId": student_id})
+    res = students_tbl.get_item(Key={"classId": class_id, "studentId": student_id}, ConsistentRead=True)
     return res.get("Item")
 
 def save_student(class_id: str, student_id: str, full_name: str, email: str, consent_at: Optional[str] = None) -> Dict[str, Any]:
@@ -73,10 +95,11 @@ def save_student(class_id: str, student_id: str, full_name: str, email: str, con
         "fullName": full_name,
         "email": email,
         "faceIds": [],
-        "consentAt": consent_at or datetime.now().isoformat(),
-        "updatedAt": datetime.now().isoformat()
+        "consentAt": None,
+        "updatedAt": datetime.now(timezone.utc).isoformat()
     }
-    students_tbl.put_item(Item=item)
+    # Roster import is not biometric consent and must never erase an existing enrollment.
+    students_tbl.put_item(Item=item, ConditionExpression="attribute_not_exists(studentId)")
     return item
 
 def update_student_face_ids(class_id: str, student_id: str, face_ids: List[str]):
@@ -85,7 +108,7 @@ def update_student_face_ids(class_id: str, student_id: str, face_ids: List[str])
         UpdateExpression="SET faceIds = :f, updatedAt = :u",
         ExpressionAttributeValues={
             ":f": face_ids,
-            ":u": datetime.now().isoformat()
+            ":u": datetime.now(timezone.utc).isoformat()
         }
     )
 
@@ -99,7 +122,7 @@ def save_session(class_id: str, session_id: str, status: str = "draft") -> Dict[
     item = {
         "classId": class_id,
         "sessionId": session_id,
-        "startedAt": datetime.now().isoformat(),
+        "startedAt": datetime.now(timezone.utc).isoformat(),
         "status": status,
         "emailsSentAt": None
     }
@@ -107,36 +130,26 @@ def save_session(class_id: str, session_id: str, status: str = "draft") -> Dict[
     return item
 
 def get_session(class_id: str, session_id: str) -> Optional[Dict[str, Any]]:
-    res = sessions_tbl.get_item(Key={"classId": class_id, "sessionId": session_id})
+    res = sessions_tbl.get_item(Key={"classId": class_id, "sessionId": session_id}, ConsistentRead=True)
     return res.get("Item")
 
 def mark_session_confirmed(class_id: str, session_id: str, emails_sent_at: Optional[str] = None):
     sessions_tbl.update_item(
         Key={"classId": class_id, "sessionId": session_id},
-        UpdateExpression="SET #st = :s, emailsSentAt = :e",
+        UpdateExpression="SET #st = :s, confirmedAt = if_not_exists(confirmedAt, :now), emailsSentAt = :e",
+        ConditionExpression="attribute_exists(sessionId) AND #st = :busy",
         ExpressionAttributeNames={"#st": "status"},
         ExpressionAttributeValues={
             ":s": "confirmed",
-            ":e": emails_sent_at or datetime.now().isoformat()
+            ":busy": "confirming",
+            ":e": emails_sent_at,
+            ":now": datetime.now(timezone.utc).isoformat()
         }
     )
 
 def save_attendance_batch(session_id: str, records: List[Dict[str, Any]]):
-    with attendance_tbl.batch_writer() as batch:
-        for r in records:
-            batch.put_item(Item={
-                "sessionId": session_id,
-                "studentId": r["studentId"],
-                "fullName": r.get("fullName", ""),
-                "email": r.get("email", ""),
-                "status": r.get("status", "absent"),
-                "similarity": str(r.get("similarity", 0)),
-                "confirmedBy": r.get("confirmedBy", "system"),
-                "emailStatus": r.get("emailStatus", "none" if r.get("status") == "present" else "pending"),
-                "emailError": r.get("emailError", ""),
-                "emailSentAt": r.get("emailSentAt", ""),
-                "updatedAt": datetime.now().isoformat()
-            })
+    initialize_attendance(session_id, records)
+
 
 def update_attendance_email_status(
     session_id: str,
@@ -150,7 +163,7 @@ def update_attendance_email_status(
         ":es": status,
         ":ee": error_reason or "",
         ":esa": sent_at or "",
-        ":u": datetime.now().isoformat()
+        ":u": datetime.now(timezone.utc).isoformat()
     }
     attendance_tbl.update_item(
         Key={"sessionId": session_id, "studentId": student_id},
@@ -165,7 +178,7 @@ def acquire_student_email_lock(session_id: str, student_id: str, timeout_seconds
     If a previous execution died leaving emailStatus='processing', allows reclaiming the lock
     if lockedAt is older than timeout_seconds (default: 120s).
     """
-    now = datetime.now()
+    now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
     cutoff_iso = (now - timedelta(seconds=timeout_seconds)).isoformat()
     try:
@@ -195,17 +208,142 @@ def acquire_student_email_lock(session_id: str, student_id: str, timeout_seconds
         raise
 
 def get_session_attendance(session_id: str) -> List[Dict[str, Any]]:
-    res = attendance_tbl.query(
+    return _all_items(attendance_tbl, "query", ConsistentRead=True,
         KeyConditionExpression="sessionId = :s",
         ExpressionAttributeValues={":s": session_id}
     )
-    return res.get("Items", [])
 
 def get_sessions_by_class(class_id: str) -> List[Dict[str, Any]]:
-    res = sessions_tbl.query(
+    return _all_items(sessions_tbl, "query", ConsistentRead=True,
         KeyConditionExpression="classId = :c",
         ExpressionAttributeValues={":c": class_id}
     )
-    return res.get("Items", [])
+
+
+def begin_enrollment(class_id, student_id, operation_id, consent):
+    try:
+        result = students_tbl.update_item(
+        Key={"classId": class_id, "studentId": student_id},
+        UpdateExpression="SET enrollmentOperation = :op, enrollmentState = :busy, pendingFaceIds = :empty, "
+                         "enrollmentConsent = :consent REMOVE enrollmentResult",
+        ConditionExpression="attribute_exists(studentId) AND attribute_not_exists(dataState) AND "
+                            "(attribute_not_exists(enrollmentState) OR enrollmentState = :ready) AND "
+                            "(attribute_not_exists(enrollmentOperation) OR enrollmentOperation <> :op)",
+        ExpressionAttributeValues={":op": operation_id, ":busy": "processing", ":ready": "ready", ":empty": [], ":consent": consent},
+        ReturnValues="ALL_NEW")
+        return result["Attributes"]
+    except Exception as exc:
+        if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+
+
+def checkpoint_enrollment(class_id, student_id, operation_id, face_ids):
+    students_tbl.update_item(Key={"classId": class_id, "studentId": student_id},
+        UpdateExpression="SET pendingFaceIds = :ids",
+        ConditionExpression="enrollmentOperation = :op AND enrollmentState = :busy",
+        ExpressionAttributeValues={":ids": face_ids, ":op": operation_id, ":busy": "processing"})
+
+
+def finish_enrollment(class_id, student_id, operation_id, face_ids, consent, result):
+    students_tbl.update_item(Key={"classId": class_id, "studentId": student_id},
+        UpdateExpression="SET faceIds = :ids, consentAt = :at, consentClientAt = :client, "
+                         "consentVersion = :v, consentRecordedBy = :by, enrollmentState = :ready, "
+                         "enrollmentResult = :result, updatedAt = :at REMOVE pendingFaceIds, enrollmentConsent",
+        ConditionExpression="enrollmentOperation = :op AND enrollmentState = :busy",
+        ExpressionAttributeValues={":ids": face_ids, ":at": consent["consentAt"],
+            ":client": consent["consentClientAt"], ":v": consent["consentVersion"],
+            ":by": consent["consentRecordedBy"], ":ready": "ready", ":busy": "processing",
+            ":op": operation_id, ":result": result})
+
+
+def fail_enrollment(class_id, student_id, operation_id, reconcile):
+    students_tbl.update_item(Key={"classId": class_id, "studentId": student_id},
+        UpdateExpression="SET enrollmentState = :state" + ("" if reconcile else " REMOVE enrollmentConsent"),
+        ConditionExpression="enrollmentOperation = :op",
+        ExpressionAttributeValues={":state": "reconcile" if reconcile else "ready", ":op": operation_id})
+
+
+def claim_student_deletion(class_id, student_id):
+    now = datetime.now(timezone.utc)
+    try:
+        result = students_tbl.update_item(Key={"classId": class_id, "studentId": student_id},
+        UpdateExpression="SET dataState = :deleting, deleteLockedAt = :now",
+        ConditionExpression="attribute_exists(studentId) AND "
+                            "(attribute_not_exists(enrollmentState) OR enrollmentState = :ready) AND "
+                            "(attribute_not_exists(dataState) OR "
+                            "(dataState = :deleting AND deleteLockedAt < :cutoff))",
+        ExpressionAttributeValues={":deleting": "deleting", ":ready": "ready", ":now": now.isoformat(),
+            ":cutoff": (now - timedelta(seconds=120)).isoformat()}, ReturnValues="ALL_NEW")
+        return result["Attributes"]
+    except Exception as exc:
+        if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+
+
+def revoke_student_biometrics(class_id, student_id):
+    students_tbl.update_item(Key={"classId": class_id, "studentId": student_id},
+        UpdateExpression="SET faceIds = :empty, consentAt = :none, consentWithdrawnAt = :now "
+                         "REMOVE dataState, deleteLockedAt, enrollmentState, enrollmentOperation, enrollmentResult, "
+                         "pendingFaceIds, enrollmentConsent, consentClientAt, consentVersion, consentRecordedBy",
+        ConditionExpression="dataState = :deleting",
+        ExpressionAttributeValues={":empty": [], ":none": None, ":now": datetime.now(timezone.utc).isoformat(), ":deleting": "deleting"})
+
+
+def claim_scan(class_id, session_id, manifest):
+    try:
+        sessions_tbl.put_item(Item={"classId": class_id, "sessionId": session_id,
+            "status": "scanning", "manifest": manifest, "startedAt": datetime.now(timezone.utc).isoformat()},
+            ConditionExpression="attribute_not_exists(sessionId)")
+        return True
+    except Exception as exc:
+        if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+
+
+def finish_scan(class_id, session_id, result):
+    # DynamoDB rejects Python float. Bound the cached response before calling this helper.
+    stored = json.loads(json.dumps(result), parse_float=Decimal)
+    sessions_tbl.update_item(Key={"classId": class_id, "sessionId": session_id},
+        UpdateExpression="SET #s = :draft, scanResult = :result",
+        ConditionExpression="#s = :scanning",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={":draft": "draft", ":scanning": "scanning", ":result": stored})
+
+
+def fail_scan(class_id, session_id):
+    sessions_tbl.update_item(Key={"classId": class_id, "sessionId": session_id},
+        UpdateExpression="SET #s = :failed", ConditionExpression="#s = :scanning",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={":failed": "scan_failed", ":scanning": "scanning"})
+
+
+def claim_confirmation(class_id, session_id, digest):
+    # Freeze the decision before writing any attendance rows. A crashed attempt may
+    # resume the same payload after its short lease, but may never change decisions.
+    now = datetime.now(timezone.utc)
+    return _conditional_update(sessions_tbl, Key={"classId": class_id, "sessionId": session_id},
+        UpdateExpression="SET #s = :busy, confirmDigest = :digest, confirmLockedAt = :now",
+        ConditionExpression="attribute_exists(sessionId) AND (#s = :draft OR "
+                            "(#s = :busy AND confirmDigest = :digest AND confirmLockedAt < :cutoff))",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={":draft": "draft", ":busy": "confirming", ":digest": digest,
+            ":now": now.isoformat(), ":cutoff": (now - timedelta(seconds=120)).isoformat()})
+
+
+def initialize_attendance(session_id, records):
+    # Do not reset sent/processing checkpoints on retries or concurrent requests.
+    for record in records:
+        item = {key: record.get(key) for key in ("studentId", "fullName", "email", "status", "confirmedBy")}
+        item.update(sessionId=session_id, similarity=str(record.get("similarity", 0)),
+            emailStatus="pending" if record["status"] == "absent" else "none",
+            updatedAt=datetime.now(timezone.utc).isoformat())
+        try:
+            attendance_tbl.put_item(Item=item, ConditionExpression="attribute_not_exists(studentId)")
+        except Exception as exc:
+            if getattr(exc, "response", {}).get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
 
 

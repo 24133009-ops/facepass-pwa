@@ -443,11 +443,13 @@ export const apiService = {
   async getEnrollmentUploadUrl(
     token: string,
     classId: string,
-    studentId: string
+    studentId: string,
+    operationId?: string,
+    sampleIndex = 0
   ): Promise<{ presignedPost: PresignedPost; s3Key: string }> {
     if (IS_MOCK) {
       await new Promise((r) => setTimeout(r, 150));
-      const s3Key = `enrollments/teacher_demo/${classId}/${studentId}.jpg`;
+      const s3Key = `enrollments/teacher_demo/${classId}/${studentId}/${operationId}/${sampleIndex}.jpg`;
       return {
         presignedPost: {
           url: 'https://facepass-photos-mock.s3.ap-southeast-1.amazonaws.com',
@@ -461,7 +463,9 @@ export const apiService = {
       };
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/students/${studentId}/enrollment-url`, {
+    const query = new URLSearchParams({ sampleIndex: String(sampleIndex) });
+    if (operationId) query.set('operationId', operationId);
+    const res = await fetch(`${API_BASE_URL}/classes/${classId}/students/${studentId}/enrollment-url?${query}`, {
       headers: { Authorization: `Bearer ${token}` }
     });
     const data = await res.json();
@@ -475,7 +479,8 @@ export const apiService = {
     studentId: string,
     consentAgreed: boolean,
     consentAt: string,
-    s3Key: string
+    s3Key: string | string[],
+    operationId?: string
   ): Promise<{ message: string; faceIds: string[]; rawPhotoPurged: boolean }> {
     if (!consentAgreed) {
       throw new Error('Bắt buộc sinh viên phải đồng ý trước khi đăng ký khuôn mặt.');
@@ -509,7 +514,9 @@ export const apiService = {
       body: JSON.stringify({
         consentAgreed,
         consentAt,
-        s3Key
+        consentVersion: '2026-12-03',
+        operationId,
+        ...(Array.isArray(s3Key) ? { s3Keys: s3Key } : { s3Key })
       })
     });
 
@@ -523,12 +530,14 @@ export const apiService = {
   // =========================================================================
   async getAttendanceUploadUrl(
     token: string,
-    classId: string
+    classId: string,
+    sessionId?: string,
+    sampleIndex = 0
   ): Promise<{ presignedPost: PresignedPost; s3Key: string; sessionId: string }> {
     if (IS_MOCK) {
       await new Promise((r) => setTimeout(r, 150));
-      const sessId = `sess-${Date.now().toString(36).slice(-6)}`;
-      const s3Key = `attendance/teacher_demo/${classId}/${sessId}.jpg`;
+      const sessId = sessionId || crypto.randomUUID();
+      const s3Key = `attendance/teacher_demo/${classId}/${sessId}/${sampleIndex}.jpg`;
       return {
         presignedPost: {
           url: 'https://facepass-photos-mock.s3.ap-southeast-1.amazonaws.com',
@@ -543,7 +552,9 @@ export const apiService = {
       };
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/attendance/upload-url`, {
+    const query = new URLSearchParams({ sampleIndex: String(sampleIndex) });
+    if (sessionId) query.set('sessionId', sessionId);
+    const res = await fetch(`${API_BASE_URL}/classes/${classId}/attendance/upload-url?${query}`, {
       headers: { Authorization: `Bearer ${token}` }
     });
     const data = await res.json();
@@ -555,9 +566,10 @@ export const apiService = {
     token: string,
     classId: string,
     sessionId: string,
-    s3Key: string,
+    s3Key: string | string[],
     photoCount = 1
   ): Promise<ScanResult> {
+    if (Array.isArray(s3Key)) photoCount = s3Key.length;
     if (IS_MOCK) {
       await new Promise((r) => setTimeout(r, 600)); // Simulate Rekognition multi-face processing latency
       const classItem = mockClasses.find((c) => c.classId === classId);
@@ -607,13 +619,13 @@ export const apiService = {
         }
       });
 
-      // Students without registered faces are placed into absent
+      // Students without templates require a manual decision
       notEnrolled.forEach((st) => {
-        absent.push({
+        uncertain.push({
           studentId: st.studentId,
           fullName: st.fullName,
           email: st.email,
-          status: 'absent',
+          status: 'uncertain',
           similarity: 0,
           boundingBox: null
         });
@@ -649,7 +661,7 @@ export const apiService = {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`
       },
-      body: JSON.stringify({ sessionId, s3Key })
+      body: JSON.stringify({ sessionId, ...(Array.isArray(s3Key) ? { s3Keys: s3Key } : { s3Key }) })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Lỗi quét nhận diện khuôn mặt');
@@ -787,7 +799,7 @@ export const apiService = {
     const res = await fetch(`${API_BASE_URL}/classes/${classId}/attendance/sessions`, {
       headers: { Authorization: `Bearer ${token}` }
     });
-    if (!res.ok) return [];
+    if (!res.ok) throw new Error('Không thể tải lịch sử điểm danh; vui lòng thử lại');
     const data = await res.json();
     return data.sessions || [];
   },
