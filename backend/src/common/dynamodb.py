@@ -1,5 +1,6 @@
 """DynamoDB repository layer for Classes, Students, Sessions, and Attendance."""
 import os
+import time
 import boto3
 from botocore.exceptions import ClientError
 from datetime import datetime, timedelta
@@ -109,6 +110,49 @@ def delete_student(class_id: str, student_id: str):
 # -----------------------------------------------------------------------------
 # Sessions & Attendance Repository
 # -----------------------------------------------------------------------------
+def open_scan(class_id, session_id, teacher_id, photo_key):
+    sessions_tbl.put_item(Item={
+        "classId": class_id, "sessionId": session_id, "teacherId": teacher_id,
+        "photoKey": photo_key, "status": "pending", "startedAt": datetime.now().isoformat(),
+        "scanExpires": int(time.time()) + 86400,
+    }, ConditionExpression="attribute_not_exists(sessionId)")
+
+
+def claim_scan(class_id, session_id, photo_key, request_id, lease_seconds):
+    now = int(time.time())
+    try:
+        response = sessions_tbl.update_item(
+            Key={"classId": class_id, "sessionId": session_id},
+            ConditionExpression="photoKey = :key AND (#st = :pending OR (#st = :busy AND leaseUntil <= :now))",
+            UpdateExpression="SET #st = :busy, leaseUntil = :lease, scanOwner = :owner ADD scanAttempts :one",
+            ExpressionAttributeNames={"#st": "status"},
+            ExpressionAttributeValues={":key": photo_key, ":pending": "pending", ":busy": "processing",
+                                       ":now": now, ":lease": now + lease_seconds, ":owner": request_id, ":one": 1},
+            ReturnValues="ALL_NEW",
+        )
+        return response["Attributes"]
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        return None
+
+
+def finish_scan(class_id, session_id, request_id, status, result_key=None):
+    values = {":st": status, ":owner": request_id}
+    update = "SET #st = :st"
+    remove = " REMOVE scanOwner, leaseUntil"
+    if result_key:
+        update += ", resultKey = :result"
+        values[":result"] = result_key
+        remove += ", scanExpires"
+    sessions_tbl.update_item(
+        Key={"classId": class_id, "sessionId": session_id},
+        ConditionExpression="scanOwner = :owner",
+        UpdateExpression=update + remove,
+        ExpressionAttributeNames={"#st": "status"}, ExpressionAttributeValues=values,
+    )
+
+
 def save_session(class_id: str, session_id: str, status: str = "draft") -> Dict[str, Any]:
     item = {
         "classId": class_id,
@@ -121,7 +165,7 @@ def save_session(class_id: str, session_id: str, status: str = "draft") -> Dict[
     return item
 
 def get_session(class_id: str, session_id: str) -> Optional[Dict[str, Any]]:
-    res = sessions_tbl.get_item(Key={"classId": class_id, "sessionId": session_id})
+    res = sessions_tbl.get_item(Key={"classId": class_id, "sessionId": session_id}, ConsistentRead=True)
     return res.get("Item")
 
 def mark_session_confirmed(class_id: str, session_id: str, emails_sent_at: Optional[str] = None):

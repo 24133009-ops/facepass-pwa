@@ -15,7 +15,7 @@ os.environ.setdefault("AWS_DEFAULT_REGION", "ap-southeast-1")
 
 from botocore.exceptions import ClientError
 from common import dynamodb, rekognition
-from handlers import enrollment_handler as handler, attendance_handler as attendance
+from handlers import enrollment_handler as handler, attendance_photo_handler as attendance
 from evaluate_thresholds import evaluate, read_probes
 
 
@@ -110,20 +110,12 @@ class RecognitionTests(unittest.TestCase):
                       ("c", "unlinked", 99), ("d", "d", 80)]
         db = self.enterContext(patch.object(attendance, "db"))
         rek = self.enterContext(patch.object(attendance, "rek"))
-        self.enterContext(patch.object(attendance, "s3"))
-        self.enterContext(patch.object(attendance, "get_teacher_id", return_value="teacher"))
-        self.enterContext(patch.object(attendance, "verify_class_ownership", return_value=(True, {})))
         db.get_students_by_class.return_value = roster
         rek.detect_and_crop_all_faces.return_value = [
             {"croppedBytes": b"crop", "boundingBox": {}, "confidence": 99} for _ in candidates]
         rek.search_face_in_collection.side_effect = [
             {"studentId": sid, "faceId": fid, "similarity": score} for sid, fid, score in candidates]
-        event = {"rawPath": "/classes/cls/attendance/scan", "pathParameters": {"classId": "cls"},
-                 "requestContext": {"http": {"method": "POST"}},
-                 "body": json.dumps({"s3Key": "attendance/teacher/cls/session.jpg"})}
-        response = attendance.lambda_handler(event, None)
-        self.assertEqual(response["statusCode"], 200)
-        data = json.loads(response["body"])
+        data = attendance.scan_photo(b"group", "cls", "session", {"collectionId": "faces", "name": "Lớp"})
         self.assertEqual([(x["studentId"], x["similarity"]) for x in data["present"]], [("b", 98)])
         self.assertEqual([x["studentId"] for x in data["uncertain"]], ["a", "d"])
         self.assertEqual([x["studentId"] for x in data["absent"]], ["c"])

@@ -385,7 +385,8 @@ class TestAllHandlersAndRules(unittest.TestCase):
             self.assertIn("ap-southeast-1", presigned_url)
 
     @patch("handlers.attendance_handler.verify_class_ownership")
-    def test_attendance_presigned_url_contains_region(self, mock_verify):
+    @patch("handlers.attendance_handler.db.open_scan")
+    def test_attendance_presigned_url_contains_region(self, mock_open, mock_verify):
         mock_verify.return_value = (True, {"classId": "cls-01", "name": "Cloud Computing"})
 
         event = {
@@ -534,7 +535,8 @@ class TestAllHandlersAndRules(unittest.TestCase):
     # =========================================================================
     @patch("handlers.attendance_handler.verify_class_ownership")
     @patch("handlers.attendance_handler.s3")
-    def test_attendance_upload_url_enforces_server_prefix(self, mock_s3, mock_verify):
+    @patch("handlers.attendance_handler.db.open_scan")
+    def test_attendance_upload_url_enforces_server_prefix(self, mock_open, mock_s3, mock_verify):
         mock_verify.return_value = (True, {"classId": "cls-01", "name": "Cloud Computing"})
         mock_s3.generate_presigned_post.return_value = {"url": "https://s3.amazonaws.com", "fields": {}}
 
@@ -554,31 +556,23 @@ class TestAllHandlersAndRules(unittest.TestCase):
         body = json.loads(res["body"])
         self.assertTrue(body["s3Key"].startswith(expected_prefix))
 
+        mock_open.assert_called_once_with("cls-01", body["sessionId"], teacher_id, body["s3Key"])
         _, kwargs = mock_s3.generate_presigned_post.call_args
         conditions = kwargs.get("Conditions", [])
         has_prefix_condition = any(c[0] == "starts-with" and c[2] == expected_prefix for c in conditions if isinstance(c, list))
         self.assertTrue(has_prefix_condition, "Must enforce starts-with prefix in presigned POST conditions")
 
     @patch("handlers.attendance_handler.verify_class_ownership")
-    def test_attendance_scan_tampered_s3_key_blocked_403(self, mock_verify):
-        mock_verify.return_value = (True, {"classId": "cls-01", "name": "Cloud Computing"})
-
-        teacher_id = "teacher@example.com"
+    def test_scan_result_for_another_class_blocked_403(self, mock_verify):
+        mock_verify.return_value = (False, None)
         event = {
-            "rawPath": "/api/classes/cls-01/attendance/scan",
-            "requestContext": {
-                "http": {"method": "POST"},
-                "authorizer": {"jwt": {"claims": {"email": teacher_id}}}
-            },
-            "pathParameters": {"classId": "cls-01"},
-            "body": json.dumps({
-                "sessionId": "sess-01",
-                "s3Key": "attendance/hacker_teacher/cls-01/tampered.jpg"
-            })
+            "rawPath": "/api/classes/other/attendance/session/result",
+            "requestContext": {"http": {"method": "GET"}},
+            "pathParameters": {"classId": "other", "sessionId": "session"},
         }
-        res = attendance_handler.lambda_handler(event, None)
-        self.assertEqual(res["statusCode"], 403)
-        self.assertIn("không thuộc phạm vi", json.loads(res["body"])["error"])
+        with patch.object(attendance_handler.db, "get_session") as lookup:
+            self.assertEqual(attendance_handler.lambda_handler(event, None)["statusCode"], 403)
+            lookup.assert_not_called()
 
     @patch("handlers.students_handler.verify_class_ownership")
     def test_students_invalid_email_rejected_400(self, mock_verify):
