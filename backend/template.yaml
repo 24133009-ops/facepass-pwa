@@ -149,6 +149,9 @@ Resources:
     Properties:
       TableName: !Sub "facepass-sessions-${Stage}"
       BillingMode: PAY_PER_REQUEST
+      TimeToLiveSpecification:
+        AttributeName: scanExpires
+        Enabled: true
       AttributeDefinitions:
         - AttributeName: classId
           AttributeType: S
@@ -416,6 +419,53 @@ Resources:
             Path: /api/classes/{classId}/students/{studentId}/enroll
             Method: POST
 
+  AttendancePhotoFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers.attendance_photo_handler.lambda_handler
+      Timeout: 120
+      MemorySize: 1024
+      Layers:
+        - !Ref PillowLayer
+      # Use the bucket's deterministic name to avoid a notification dependency cycle.
+      Environment:
+        Variables:
+          PHOTO_BUCKET: !Sub "facepass-photos-${AWS::AccountId}-${Stage}"
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ClassesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref StudentsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SessionsTable
+        - Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::facepass-photos-${AWS::AccountId}-${Stage}/attendance/*"
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::facepass-photos-${AWS::AccountId}-${Stage}/scan-results/*"
+            - Effect: Allow
+              Action: rekognition:DetectFaces
+              Resource: "*"
+            - Effect: Allow
+              Action: rekognition:SearchFacesByImage
+              Resource: !Sub "arn:${AWS::Partition}:rekognition:${AWS::Region}:${AWS::AccountId}:collection/facepass-*"
+      Events:
+        AttendancePhotoCreated:
+          Type: S3
+          Properties:
+            Bucket: !Ref PhotoStorageBucket
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: attendance/
+                  - Name: suffix
+                    Value: .jpg
+
   AttendanceFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -438,16 +488,6 @@ Resources:
         - S3CrudPolicy:
             BucketName: !Ref PhotoStorageBucket
         - Statement:
-            # DetectFaces operates on raw images and does not support resource-level permissions per AWS IAM specs
-            - Effect: Allow
-              Action:
-                - rekognition:DetectFaces
-              Resource: "*"
-            # SearchFacesByImage is strictly scoped to class-specific collections
-            - Effect: Allow
-              Action:
-                - rekognition:SearchFacesByImage
-              Resource: !Sub "arn:aws:rekognition:${AWS::Region}:${AWS::AccountId}:collection/facepass-*"
             # Principle of Least Privilege: SSM Parameter Store access strictly for Gmail credentials
             - Effect: Allow
               Action:
@@ -469,12 +509,12 @@ Resources:
             ApiId: !Ref HttpApiGateway
             Path: /api/classes/{classId}/attendance/upload-url
             Method: GET
-        ProcessAttendanceScan:
+        GetAttendanceResult:
           Type: HttpApi
           Properties:
             ApiId: !Ref HttpApiGateway
-            Path: /api/classes/{classId}/attendance/scan
-            Method: POST
+            Path: /api/classes/{classId}/attendance/{sessionId}/result
+            Method: GET
         ConfirmAttendance:
           Type: HttpApi
           Properties:

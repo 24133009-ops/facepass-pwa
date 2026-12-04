@@ -13,6 +13,7 @@ Key Technical Implementations:
 """
 import json
 import os
+import time
 import uuid
 import boto3
 from botocore.config import Config
@@ -21,14 +22,9 @@ from common.responses import success, error
 from common.auth import get_teacher_id, verify_class_ownership
 from common.log_utils import log_error
 from common import dynamodb as db
-from common import rekognition as rek
 from common import mailer
 
 AWS_REGION = os.environ.get("AWS_REGION", "ap-southeast-1")
-REVIEW_THRESHOLD = float(os.environ.get("FACE_REVIEW_THRESHOLD", "80"))
-PRESENT_THRESHOLD = float(os.environ.get("FACE_PRESENT_THRESHOLD", "90"))
-if not 0 <= REVIEW_THRESHOLD < PRESENT_THRESHOLD <= 100:
-    raise ValueError("Expected 0 <= FACE_REVIEW_THRESHOLD < FACE_PRESENT_THRESHOLD <= 100")
 s3 = boto3.client(
     "s3",
     region_name=AWS_REGION,
@@ -58,7 +54,6 @@ def lambda_handler(event, context):
     if not is_owner:
         return error("Bạn không có quyền truy cập hoặc lớp học không tồn tại", 403)
 
-    collection_id = class_info.get("collectionId", f"facepass-{class_id}")
     class_name = class_info.get("name", "Lớp học")
 
     try:
@@ -67,7 +62,7 @@ def lambda_handler(event, context):
 
         # 1. GET Presigned POST Upload URL for Group Photo (<=5MB, image/jpeg)
         if path.endswith("/upload-url") and http_method == "GET":
-            sess_uuid = str(uuid.uuid4())[:8]
+            sess_uuid = uuid.uuid4().hex
             s3_key = f"{expected_prefix}{sess_uuid}.jpg"
             presigned_post = s3.generate_presigned_post(
                 Bucket=bucket_name,
@@ -82,123 +77,32 @@ def lambda_handler(event, context):
                 ],
                 ExpiresIn=300
             )
+            db.open_scan(class_id, sess_uuid, teacher_id, s3_key)
             return success({
                 "presignedPost": presigned_post,
                 "s3Key": s3_key,
                 "sessionId": sess_uuid
             })
 
-        # 2. POST Scan Attendance Group Photo
-        elif path.endswith("/scan") and http_method == "POST":
-            body = json.loads(event.get("body", "{}"))
-            s3_key = body.get("s3Key")
-            sess_id = body.get("sessionId") or str(uuid.uuid4())[:8]
-
-            if not s3_key:
-                return error("Thiếu s3Key ảnh lớp học", 400)
-
-            # Enforce S3 prefix ownership
-            if not s3_key.startswith(expected_prefix):
-                return error("Khóa ảnh s3Key không hợp lệ hoặc không thuộc phạm vi lớp học được phân quyền", 403)
-
-            # Retrieve group photo bytes from S3
+        # The photo upload starts the scan. This authenticated route only reads its result.
+        elif path.endswith("/result") and http_method == "GET" and session_id:
+            session = db.get_session(class_id, session_id)
+            if not session:
+                return error("Không tìm thấy phiên quét.", 404)
+            if (session["status"] == "processing" and session.get("scanAttempts", 0) >= 3
+                    and session.get("leaseUntil", 0) <= time.time()):
+                return error("Quét ảnh hết thời gian xử lý. Vui lòng tải lại ảnh lớp.", 422)
+            if session["status"] in ("pending", "processing"):
+                return success({"status": session["status"]}, 202)
+            if session["status"] == "failed":
+                return error("Quét ảnh thất bại. Vui lòng tải lại ảnh lớp.", 422)
+            if not session.get("resultKey"):
+                return error("Phiên này không có kết quả quét.", 404)
             try:
-                s3_obj = s3.get_object(Bucket=PHOTO_BUCKET, Key=s3_key)
-                group_photo_bytes = s3_obj["Body"].read()
-            except Exception as e:
-                return error(f"Không thể đọc ảnh lớp học từ S3: {str(e)}", 404)
-
-            # Step 1: Detect all faces and crop with +20% padding using Pillow
-            cropped_faces = rek.detect_and_crop_all_faces(group_photo_bytes, padding_ratio=0.20)
-
-            # Step 2: Retrieve all enrolled students in class
-            all_students = db.get_students_by_class(class_id)
-            student_dict = {st["studentId"]: st for st in all_students}
-
-            # Step 3: Match each cropped face against Rekognition Collection
-            detected_matches = {} # studentId -> best match object
-            unknown_faces = []
-
-            for face in cropped_faces:
-                match = rek.search_face_in_collection(collection_id, face["croppedBytes"], threshold=REVIEW_THRESHOLD)
-                registered = student_dict.get(match["studentId"], {}).get("faceIds", []) if match else []
-                if match and match["faceId"] in registered:
-                    st_id = match["studentId"]
-                    sim = match["similarity"]
-                    # Deduplicate: if duplicate detection, keep higher similarity
-                    if st_id not in detected_matches or sim > detected_matches[st_id]["similarity"]:
-                        detected_matches[st_id] = {
-                            "studentId": st_id,
-                            "similarity": sim,
-                            "boundingBox": face["boundingBox"]
-                        }
-                else:
-                    unknown_faces.append({
-                        "boundingBox": face["boundingBox"],
-                        "confidence": face["confidence"]
-                    })
-
-            # Step 4: Classify into Present (>=90%), Uncertain (80-90%), and Absent
-            present_list = []
-            uncertain_list = []
-            matched_ids = set()
-
-            for st_id, match_data in detected_matches.items():
-                st_info = student_dict.get(st_id, {})
-                full_name = st_info.get("fullName", st_id)
-                email = st_info.get("email", "")
-                sim = match_data["similarity"]
-                matched_ids.add(st_id)
-
-                record = {
-                    "studentId": st_id,
-                    "fullName": full_name,
-                    "email": email,
-                    "similarity": sim,
-                    "boundingBox": match_data["boundingBox"]
-                }
-
-                if sim >= PRESENT_THRESHOLD:
-                    record["status"] = "present"
-                    present_list.append(record)
-                else:
-                    record["status"] = "uncertain"
-                    uncertain_list.append(record)
-
-            # Absent: enrolled students not matched
-            absent_list = []
-            for st in all_students:
-                st_id = st["studentId"]
-                if st_id not in matched_ids:
-                    absent_list.append({
-                        "studentId": st_id,
-                        "fullName": st.get("fullName", st_id),
-                        "email": st.get("email", ""),
-                        "status": "absent",
-                        "similarity": 0.0,
-                        "boundingBox": None
-                    })
-
-            # Save draft session in DynamoDB
-            db.save_session(class_id, sess_id, status="draft")
-
-            return success({
-                "sessionId": sess_id,
-                "classId": class_id,
-                "className": class_name,
-                "scannedAt": datetime.now().isoformat(),
-                "summary": {
-                    "totalEnrolled": len(all_students),
-                    "presentCount": len(present_list),
-                    "uncertainCount": len(uncertain_list),
-                    "absentCount": len(absent_list),
-                    "unknownCount": len(unknown_faces)
-                },
-                "present": present_list,
-                "uncertain": uncertain_list,
-                "absent": absent_list,
-                "unknowns": unknown_faces
-            })
+                obj = s3.get_object(Bucket=bucket_name, Key=session["resultKey"])
+            except s3.exceptions.NoSuchKey:
+                return error("Kết quả quét tạm thời đã hết hạn.", 410)
+            return success(json.loads(obj["Body"].read()))
 
         # 3. POST Confirm Attendance & Dispatch Emails via Gmail SMTP
         elif "/confirm" in path and http_method == "POST":
@@ -208,6 +112,9 @@ def lambda_handler(event, context):
             session_info = db.get_session(class_id, session_id)
             if not session_info:
                 return error("Không tìm thấy buổi học", 404)
+
+            if session_info.get("status") in ("pending", "processing", "failed"):
+                return error("Phiên quét chưa có kết quả để xác nhận.", 409)
 
             # Anti-duplicate check: prevent duplicate email dispatches
             if session_info.get("status") == "confirmed" and session_info.get("emailsSentAt"):
@@ -458,6 +365,8 @@ def lambda_handler(event, context):
             sessions = db.get_sessions_by_class(class_id)
             session_list = []
             for s in sessions:
+                if s.get("status") in ("pending", "processing", "failed"):
+                    continue
                 s_id = s.get("sessionId")
                 recs = db.get_session_attendance(s_id)
                 present_c = sum(1 for r in recs if r.get("status") == "present")

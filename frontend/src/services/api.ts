@@ -551,11 +551,10 @@ export const apiService = {
     return data;
   },
 
-  async scanAttendance(
+  async waitForAttendanceResult(
     token: string,
     classId: string,
     sessionId: string,
-    s3Key: string,
     photoCount = 1
   ): Promise<ScanResult> {
     if (IS_MOCK) {
@@ -643,17 +642,22 @@ export const apiService = {
       };
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/attendance/scan`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({ sessionId, s3Key })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Lỗi quét nhận diện khuôn mặt');
-    return data;
+    const url = `${API_BASE_URL}/classes/${classId}/attendance/${sessionId}/result`;
+    const deadline = Date.now() + 180_000;
+    while (Date.now() < deadline) {
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      if (response.status === 202) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        continue;
+      }
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Không thể đọc kết quả điểm danh.');
+      return data;
+    }
+    throw new Error('Chưa nhận được kết quả. Hãy kiểm tra lại phiên quét.');
   },
 
   async confirmAttendance(

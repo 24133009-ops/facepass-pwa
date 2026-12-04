@@ -29,18 +29,23 @@ export const AttendanceScanModal: React.FC<AttendanceScanModalProps> = ({
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [uploadedSession, setUploadedSession] = useState<string | null>(null);
+  const maxPhotos = apiService.isMockMode() ? 4 : 1;
+
   if (!isOpen) return null;
 
   const handleCaptureClassPhoto = (result: CompressedImageResult) => {
     setError(null);
-    if (capturedPhotos.length >= 4) {
-      setError('Đã chụp tối đa 4 ảnh góc chụp cho buổi học này.');
+    if (capturedPhotos.length >= maxPhotos) {
+      setError(`Đã chọn đủ ${maxPhotos} ảnh cho phiên này.`);
       return;
     }
-    setCapturedPhotos((prev) => prev.length >= 4 ? prev : [...prev, result]);
+    setUploadedSession(null);
+    setCapturedPhotos((prev) => prev.length >= maxPhotos ? prev : [...prev, result]);
   };
 
   const handleRemovePhoto = (idx: number) => {
+    setUploadedSession(null);
     setCapturedPhotos((prev) => prev.filter((_, i) => i !== idx));
   };
 
@@ -50,22 +55,15 @@ export const AttendanceScanModal: React.FC<AttendanceScanModalProps> = ({
     setError(null);
 
     try {
-      // 1. Get Presigned POST Upload URL for Classroom Photo Session
-      const { presignedPost, s3Key, sessionId } = await apiService.getAttendanceUploadUrl(
-        token,
-        classId
-      );
-
-      // 2. Upload first photo (or primary photo)
-      await apiService.uploadToPresignedPost(presignedPost, capturedPhotos[0].blob);
-
-      // 3. Trigger Rekognition multi-face scan with multi-photo count support
-      const scanResult = await apiService.scanAttendance(
-        token,
-        classId,
-        sessionId,
-        s3Key,
-        capturedPhotos.length // Pass count of captured photos for multi-photo merge
+      let sessionId = uploadedSession;
+      if (!sessionId) {
+        const upload = await apiService.getAttendanceUploadUrl(token, classId);
+        await apiService.uploadToPresignedPost(upload.presignedPost, capturedPhotos[0].blob);
+        sessionId = upload.sessionId;
+        setUploadedSession(sessionId);
+      }
+      const scanResult = await apiService.waitForAttendanceResult(
+        token, classId, sessionId, capturedPhotos.length
       );
 
       onScanComplete(scanResult);
@@ -78,6 +76,7 @@ export const AttendanceScanModal: React.FC<AttendanceScanModalProps> = ({
   };
 
   const handleClose = () => {
+    setUploadedSession(null);
     setCapturedPhotos([]);
     setError(null);
     onClose();
@@ -85,10 +84,10 @@ export const AttendanceScanModal: React.FC<AttendanceScanModalProps> = ({
 
   // Check if any of the captured photos has a longest edge < 1920px
   const lowResPhoto = capturedPhotos.find((p) => p.isResolutionLow);
-  const captureProgress = (capturedPhotos.length / 4) * 100;
+  const captureProgress = (capturedPhotos.length / maxPhotos) * 100;
 
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} closeOnBackdrop={false} title="Điểm Danh Khuôn Mặt Cả Lớp">
+    <Modal isOpen={isOpen} onClose={isScanning ? () => {} : handleClose} closeOnBackdrop={false} title="Điểm Danh Khuôn Mặt Cả Lớp">
       <div className="space-y-4">
         {/* Instruction Banner */}
         <div className="p-3.5 bg-blue-50 rounded-2xl border border-blue-200 space-y-1">
@@ -98,13 +97,15 @@ export const AttendanceScanModal: React.FC<AttendanceScanModalProps> = ({
               <span>Chụp ảnh toàn cảnh: {className}</span>
             </div>
             <span className="text-xs font-mono font-bold bg-white text-blue-700 px-2 py-0.5 rounded-lg border border-blue-200">
-              {capturedPhotos.length}/4 ảnh
+              {capturedPhotos.length}/{maxPhotos} ảnh
             </span>
           </div>
           <p className="text-xs text-blue-800 leading-relaxed">
-            Bạn có thể chụp <strong>1 hoặc nhiều góc ảnh</strong> (dãy trái, dãy phải, phía sau). AI sẽ tự động gộp kết quả và loại trùng sinh viên theo độ tương đồng cao nhất.
+            {apiService.isMockMode()
+              ? 'Chế độ demo mô phỏng kết quả từ các góc chụp.'
+              : 'Chụp hoặc chọn một ảnh tập thể. Sau khi tải lên, hệ thống tự đối chiếu khuôn mặt với danh sách lớp.'}
           </p>
-          <div className="pt-2" aria-label={`Tiến độ chụp ${capturedPhotos.length} trên 4 góc ảnh`}>
+          {maxPhotos > 1 && <div className="pt-2" aria-label={`Tiến độ chụp ${capturedPhotos.length} trên 4 góc ảnh`}>
             <div className="flex items-center justify-between text-[11px] font-semibold text-blue-700 mb-1.5">
               <span>Tiến độ thu thập góc chụp</span>
               <span>{capturedPhotos.length === 0 ? 'Sẵn sàng quét' : `${capturedPhotos.length}/4 góc`}</span>
@@ -125,7 +126,7 @@ export const AttendanceScanModal: React.FC<AttendanceScanModalProps> = ({
                 />
               ))}
             </div>
-          </div>
+          </div>}
         </div>
 
         {/* Low Resolution Warning (if any photo has longest edge < 1920px) */}
@@ -150,7 +151,7 @@ export const AttendanceScanModal: React.FC<AttendanceScanModalProps> = ({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs text-slate-600 font-semibold px-1">
               <span>CÁC GÓC ẢNH ĐÃ CHỤP ({capturedPhotos.length})</span>
-              <span className="text-blue-600 text-[11px]">Có thể chụp thêm góc khác</span>
+              {capturedPhotos.length < maxPhotos && <span className="text-blue-600 text-[11px]">Có thể chụp thêm góc khác</span>}
             </div>
 
             <div className="grid grid-cols-3 gap-2">
@@ -169,6 +170,7 @@ export const AttendanceScanModal: React.FC<AttendanceScanModalProps> = ({
                   </div>
                   <button
                     type="button"
+                    disabled={isScanning}
                     onClick={() => handleRemovePhoto(idx)}
                     title="Xóa góc này"
                     className="absolute top-1 right-1 p-1 bg-red-600 text-white rounded-md shadow-md opacity-90 hover:opacity-100"
@@ -182,7 +184,7 @@ export const AttendanceScanModal: React.FC<AttendanceScanModalProps> = ({
         )}
 
         {/* Camera Viewport (Rear Camera by default, purpose: attendance -> max 2560px) */}
-        {capturedPhotos.length < 4 && (
+        {capturedPhotos.length < maxPhotos && (
           <CameraCapture
             initialFacingMode="environment"
             guideType="wide"
@@ -190,7 +192,7 @@ export const AttendanceScanModal: React.FC<AttendanceScanModalProps> = ({
             onCapture={handleCaptureClassPhoto}
             isLoading={isScanning}
             capturedCount={capturedPhotos.length}
-            maxCaptures={4}
+            maxCaptures={maxPhotos}
           />
         )}
 
@@ -205,7 +207,7 @@ export const AttendanceScanModal: React.FC<AttendanceScanModalProps> = ({
               className="bg-blue-600 hover:bg-blue-700 shadow-md shadow-blue-600/30 font-bold"
             >
               <Sparkles className="w-5 h-5 mr-1.5" />
-              <span>Tiến Hành Quét AI ({capturedPhotos.length} Góc Ảnh)</span>
+              <span>{uploadedSession ? 'Kiểm tra kết quả' : 'Quét ảnh điểm danh'}</span>
             </Button>
           )}
 

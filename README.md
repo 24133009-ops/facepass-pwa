@@ -5,6 +5,12 @@
 - **Khu vực triển khai (Region):** `ap-southeast-1` (Singapore)
 - **Kiến trúc Serverless:** AWS SAM, HTTP API Gateway v2, Lambda (Python 3.12), Amazon Rekognition, DynamoDB (On-Demand), S3 (SSE-S3 AES-256), Amazon Cognito User Pool, CloudFront CDN, SSM Parameter Store (Gmail SMTP), React 18, Vite, TypeScript, Tailwind CSS, PWA Service Worker.
 
+### Điểm danh bằng ảnh tập thể trên AWS
+
+Sau khi giảng viên đăng nhập và chọn lớp, web xin URL tải ảnh cho một phiên điểm danh. S3 nhận ảnh JPEG dưới tiền tố `attendance/` và gửi sự kiện `ObjectCreated` đến Lambda `AttendancePhotoFunction`. Lambda dò từng khuôn mặt, đối chiếu với collection của lớp, lưu kết quả tạm vào S3 và cập nhật phiên trong DynamoDB. Web đọc `GET /api/classes/{classId}/attendance/{sessionId}/result` (202 khi đang xử lý, 200 khi có kết quả). Giảng viên duyệt kết quả trước khi ghi nhận điểm danh và gửi email.
+
+Để kiểm thử sau khi deploy, đăng ký khuôn mặt của người đồng ý tham gia rồi tải một ảnh lớp. Kiểm tra sự kiện trong log của `AttendancePhotoFunction`, kết quả trên web và lịch sử sau khi xác nhận. Ảnh đăng ký và tệp kết quả dùng tiền tố riêng nên không kích hoạt quét điểm danh. Chế độ mock chạy cục bộ.
+
 ---
 
 ## 📁 Cấu Trúc Dự Án (Project Structure)
@@ -158,7 +164,7 @@ $routes = @(
   @("GET","/api/classes/cls-01/students/sv-01/enrollment-url"),
   @("POST","/api/classes/cls-01/students/sv-01/enroll"),
   @("GET","/api/classes/cls-01/attendance/upload-url"),
-  @("POST","/api/classes/cls-01/attendance/scan"),
+  @("GET","/api/classes/cls-01/attendance/sess-01/result"),
   @("POST","/api/classes/cls-01/attendance/sess-01/confirm"),
   @("POST","/api/classes/cls-01/attendance/sess-01/retry-email"),
   @("GET","/api/classes/cls-01/attendance/sessions"),
@@ -375,7 +381,7 @@ Khi kiểm tra logs JSON qua `sam logs`, sử dụng bảng sau để xác đị
 
 | Mã Lỗi (`awsErrorCode` / Exception) | Ngữ Cảnh (`awsOperation` / Thành Phần) | Nguyên Nhân Cốt Lõi | Cách Khắc Phục Chi Tiết |
 | :--- | :--- | :--- | :--- |
-| `AccessDeniedException` | `DetectFaces`, `IndexFaces`, `SearchFacesByImage` | IAM Role của Lambda Function thiếu quyền thao tác Rekognition. | Kiểm tra `backend/template.yaml` tại `EnrollmentFunction` hoặc `AttendanceFunction` xem IAM statement cho Rekognition đã áp dụng đúng chưa. |
+| `AccessDeniedException` | `DetectFaces`, `IndexFaces`, `SearchFacesByImage` | IAM Role của Lambda Function thiếu quyền thao tác Rekognition. | Kiểm tra `backend/template.yaml` tại `EnrollmentFunction` hoặc `AttendancePhotoFunction` xem IAM statement cho Rekognition đã áp dụng đúng chưa. |
 | `ParameterNotFound` | `GetParameters` (SSM Parameter Store) | Sai tên tham số hoặc sai Region. | Kiểm tra xem 2 tham số `/facepass/gmail/username` và `/facepass/gmail/app_password` đã được tạo đúng tại vùng **Singapore (`ap-southeast-1`)** hay chưa. |
 | `SMTPAuthenticationError` / `535 5.7.8` | `server.login` (SMTP Gmail) | Mật khẩu ứng dụng (App Password) sai hoặc tài khoản chưa bật 2FA. | Tạo lại App Password 16 ký tự mới trên Google Account, cập nhật lại tham số `/facepass/gmail/app_password` trong Parameter Store. |
 | `ResourceNotFoundException` | `SearchFacesByImage` / `DeleteFaces` | Thiếu Rekognition Collection của lớp học. | Lớp học chưa được tạo đúng quy trình hoặc collection `facepass-<classId>` đã bị xóa thủ công. Hãy tạo lớp học mới trên giao diện. |
@@ -486,7 +492,7 @@ aws cloudformation describe-stacks --stack-name facepass-pwa-prod --region ap-so
 
 Toàn bộ các tài nguyên và IAM Statement trong `backend/template.yaml` tuân thủ nguyên tắc đặc quyền tối thiểu. `Resource: "*"` chỉ xuất hiện ở đúng **3 vị trí bắt buộc theo đặc tả kỹ thuật của AWS**:
 1. **`EnrollmentFunction` - `rekognition:DetectFaces`:** Theo tài liệu *AWS Service Authorization Reference*, action `DetectFaces` thao tác trực tiếp trên dữ liệu byte ảnh thô và không hỗ trợ phân quyền ở cấp độ collection (`Resource-level permissions: None`), bắt buộc phải dùng `Resource: "*"`.
-2. **`AttendanceFunction` - `rekognition:DetectFaces`:** Tương tự như trên, dùng để phát hiện và định vị các khuôn mặt trong ảnh tập thể trước khi cắt ảnh.
+2. **`AttendancePhotoFunction` - `rekognition:DetectFaces`:** Tương tự như trên, dùng để phát hiện và định vị các khuôn mặt trong ảnh tập thể trước khi cắt ảnh.
 3. **`AttendanceFunction` - `kms:Decrypt`:** Cho phép giải mã tham số mật khẩu ứng dụng Gmail SecureString từ AWS Systems Manager Parameter Store. Khi sử dụng khóa mặc định do AWS quản lý (`aws/ssm`), IAM bắt buộc khai báo `Resource: "*"` và được thắt chặt bảo mật bằng điều kiện kiểm soát dịch vụ:  
    `Condition: { StringEquals: { kms:ViaService: "ssm.<region>.amazonaws.com" } }`.
 
