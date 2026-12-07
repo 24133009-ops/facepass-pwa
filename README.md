@@ -2,6 +2,10 @@
 
 [![Portfolio CI](https://github.com/24133009-ops/facepass-pwa/actions/workflows/ci.yml/badge.svg)](https://github.com/24133009-ops/facepass-pwa/actions/workflows/ci.yml)
 
+## Kết quả đánh giá
+
+**Chưa đo trên lớp thật.** Không dùng số liệu mock/unit test làm độ chính xác AI. Công cụ, định nghĩa TP/FP/FN/FAR/FRR và quét ngưỡng 70–99: [quy trình đánh giá](docs/EVALUATION_PROTOCOL.md).
+
 > **Cập nhật trước deploy 03/12/2026:** xem [biên bản kiểm tra hiện tại](docs/PREDEPLOY_STATUS.md), [kiến trúc](docs/ARCHITECTURE.md), [consent/dữ liệu](docs/DATA_POLICY.md) và [runbook deploy](docs/DEPLOY.md). Các số test và hướng dẫn triển khai cũ phía dưới là thông tin lịch sử; dùng runbook mới khi vận hành. Chưa xác nhận deploy/CI từ xa hay độ chính xác thực nghiệm AWS.
 
 Ứng dụng Progressive Web App (PWA) di động hỗ trợ Giảng viên điểm danh sinh viên bằng nhận diện khuôn mặt đa đối tượng trên ảnh tập thể góc rộng, tích hợp cảnh báo vắng học tự động qua **SMTP Gmail** với thông tin xác thực lưu trữ bảo mật trong **AWS Systems Manager (SSM) Parameter Store (SecureString)**.

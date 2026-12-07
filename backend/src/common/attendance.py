@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from common import dynamodb as db, rekognition as rek, mailer
 from common.operations import (RequestError, identifier, image_keys, purge_photos, require_time, session_time_label)
 from common.log_utils import log_error
+from common.recognition_config import settings
 
 
 def scan(body, class_id, class_info, prefix, s3, bucket, context):
@@ -37,7 +38,7 @@ def scan(body, class_id, class_info, prefix, s3, bucket, context):
             for face in faces:
                 require_time(context, 4000)
                 match = rek.search_face_in_collection(class_info.get("collectionId", f"facepass-{class_id}"),
-                                                       face["croppedBytes"], threshold=80.0)
+                                                       face["croppedBytes"], threshold=settings.search)
                 student = roster.get(match["studentId"]) if match else None
                 if student and student.get("faceIds") and not student.get("dataState"):
                     sid = match["studentId"]
@@ -54,7 +55,7 @@ def scan(body, class_id, class_info, prefix, s3, bucket, context):
             record = matches.get(sid, {"studentId": sid, "fullName": student.get("fullName", sid),
                 "email": student.get("email", ""), "similarity": 0, "boundingBox": None})
             if sid in matches:
-                status = "present" if record["similarity"] >= 90 else "uncertain"
+                status = "present" if record["similarity"] >= settings.present else "uncertain"
             elif not student.get("faceIds") or student.get("dataState"):
                 status = "uncertain"  # No template is not evidence of absence.
                 record["reviewReason"] = "Chưa có dữ liệu khuôn mặt hợp lệ; cần điểm danh thủ công"

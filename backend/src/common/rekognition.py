@@ -14,6 +14,7 @@ from PIL import Image
 from botocore.config import Config
 from typing import List, Dict, Any, Tuple, Optional
 from common.log_utils import log_error
+from common.recognition_config import settings
 
 rekognition = boto3.client("rekognition", region_name=os.environ.get("AWS_REGION", "ap-southeast-1"),
     config=Config(connect_timeout=2, read_timeout=4, retries={"total_max_attempts": 1}))
@@ -59,9 +60,9 @@ def index_student_face(collection_id: str, student_id: str, image_bytes: bytes) 
     brightness = quality.get("Brightness", 50)
     sharpness = quality.get("Sharpness", 50)
     
-    if brightness < 30.0:
+    if brightness < settings.brightness:
         return [], "Ảnh quá tối. Vui lòng đứng ở nơi đủ ánh sáng."
-    if sharpness < 30.0:
+    if sharpness < settings.sharpness:
         return [], "Ảnh bị mờ. Vui lòng giữ chắc điện thoại khi chụp."
 
     # 2. Index face into collection
@@ -164,7 +165,7 @@ def detect_and_crop_all_faces(image_bytes: bytes, padding_ratio: float = 0.20) -
 
     return cropped_faces
 
-def search_face_in_collection(collection_id: str, face_bytes: bytes, threshold: float = 80.0) -> Optional[Dict[str, Any]]:
+def search_face_in_collection(collection_id: str, face_bytes: bytes, threshold: float = settings.search) -> Optional[Dict[str, Any]]:
     """
     Searches a single cropped face against the collection.
     Matches with threshold >= 80% (>= 90% is confident Present, 80-89.9% is Uncertain).
