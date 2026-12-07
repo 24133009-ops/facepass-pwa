@@ -16,6 +16,7 @@ export const ClassCard: React.FC<ClassCardProps> = ({ classItem, onSelect }) => 
       })
     : '';
 
+  const hasStudentCount = classItem.studentCount !== undefined;
   const studentCount = classItem.studentCount ?? 0;
 
   return (
@@ -40,12 +41,12 @@ export const ClassCard: React.FC<ClassCardProps> = ({ classItem, onSelect }) => 
           <div className="flex items-center gap-1.5">
             <Users className="w-4 h-4 text-blue-600" />
             <span className="font-semibold text-slate-700">
-              {studentCount} sinh viên
+              {hasStudentCount ? `${studentCount} sinh viên` : '— sinh viên'}
             </span>
           </div>
 
           {/* Enrollment Status Indicator */}
-          {studentCount > 0 ? (
+          {hasStudentCount && (studentCount > 0 ? (
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/60">
               <CheckCircle2 className="w-3 h-3 text-emerald-600" />
               Đã có dữ liệu
@@ -54,7 +55,7 @@ export const ClassCard: React.FC<ClassCardProps> = ({ classItem, onSelect }) => 
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200/60">
               Chưa có SV
             </span>
-          )}
+          ))}
 
           {dateFormatted && (
             <div className="flex items-center gap-1 text-slate-400">

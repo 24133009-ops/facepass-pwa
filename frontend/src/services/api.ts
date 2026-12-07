@@ -30,6 +30,49 @@ export interface LoginResult {
   teacher?: Teacher;
 }
 
+export interface EnrollmentPhotoResult {
+  photo: number;
+  registered: boolean;
+  error?: string;
+  status?: number;
+  rawPhotoPurged?: boolean;
+}
+
+export interface EnrollmentProcessResult {
+  message: string;
+  faceIds: string[];
+  rawPhotoPurged: boolean;
+  registeredCount?: number;
+  photoResults?: EnrollmentPhotoResult[];
+}
+
+async function parseApiResponse<T = Record<string, any>>(
+  res: Response,
+  fallbackMessage: string
+): Promise<T> {
+  let data: Record<string, any> = {};
+  try {
+    const text = await res.text();
+    if (text) {
+      data = JSON.parse(text);
+    }
+  } catch {
+    data = {};
+  }
+
+  if (!res.ok) {
+    if (res.status === 429) {
+      throw new Error('Hệ thống đang bận, vui lòng thử lại sau giây lát');
+    }
+    if (res.status === 401) {
+      throw new Error(data.error || 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại');
+    }
+    throw new Error(data.error || data.message || fallbackMessage);
+  }
+
+  return data as T;
+}
+
 export const apiService = {
   isMockMode(): boolean {
     return IS_MOCK;
@@ -216,8 +259,7 @@ export const apiService = {
     const res = await fetch(`${API_BASE_URL}/classes`, {
       headers: { Authorization: `Bearer ${token}` }
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Lỗi tải danh sách lớp học');
+    const data = await parseApiResponse<{ classes?: ClassItem[] }>(res, 'Lỗi tải danh sách lớp học');
     return data.classes || [];
   },
 
@@ -235,8 +277,7 @@ export const apiService = {
     const res = await fetch(`${API_BASE_URL}/classes/${classId}`, {
       headers: { Authorization: `Bearer ${token}` }
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Không tìm thấy lớp học');
+    const data = await parseApiResponse<{ class: ClassItem }>(res, 'Không tìm thấy lớp học');
     return data.class;
   },
 
@@ -269,8 +310,7 @@ export const apiService = {
       },
       body: JSON.stringify({ name: trimmedName })
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Lỗi tạo lớp học');
+    const data = await parseApiResponse<{ class: ClassItem }>(res, 'Lỗi tạo lớp học');
     return data.class;
   },
 
@@ -286,8 +326,7 @@ export const apiService = {
     const res = await fetch(`${API_BASE_URL}/classes/${classId}/students`, {
       headers: { Authorization: `Bearer ${token}` }
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Lỗi tải danh sách sinh viên');
+    const data = await parseApiResponse<{ students?: StudentItem[] }>(res, 'Lỗi tải danh sách sinh viên');
     return data.students || [];
   },
 
@@ -331,8 +370,7 @@ export const apiService = {
       },
       body: JSON.stringify({ studentId: stId, fullName, email })
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Lỗi thêm sinh viên');
+    const data = await parseApiResponse<{ student: StudentItem }>(res, 'Lỗi thêm sinh viên');
     return data.student;
   },
 
@@ -388,8 +426,7 @@ export const apiService = {
       },
       body: JSON.stringify({ csv_data: csvContent })
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Lỗi nhập dữ liệu CSV');
+    const data = await parseApiResponse<{ imported?: StudentItem[] }>(res, 'Lỗi nhập dữ liệu CSV');
     return data.imported || [];
   },
 
@@ -405,8 +442,7 @@ export const apiService = {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` }
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Lỗi khi xóa sinh viên');
+    await parseApiResponse(res, 'Lỗi khi xóa sinh viên');
   },
 
   // =========================================================================
@@ -464,9 +500,10 @@ export const apiService = {
     const res = await fetch(`${API_BASE_URL}/classes/${classId}/students/${studentId}/enrollment-url`, {
       headers: { Authorization: `Bearer ${token}` }
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Lỗi cấp URL tải ảnh sinh trắc học');
-    return data;
+    return parseApiResponse<{ presignedPost: PresignedPost; s3Key: string }>(
+      res,
+      'Lỗi cấp URL tải ảnh sinh trắc học'
+    );
   },
 
   async processEnrollment(
@@ -475,11 +512,13 @@ export const apiService = {
     studentId: string,
     consentAgreed: boolean,
     consentAt: string,
-    s3Key: string
-  ): Promise<{ message: string; faceIds: string[]; rawPhotoPurged: boolean }> {
+    s3KeyOrKeys: string | string[]
+  ): Promise<EnrollmentProcessResult> {
     if (!consentAgreed) {
       throw new Error('Bắt buộc sinh viên phải đồng ý trước khi đăng ký khuôn mặt.');
     }
+
+    const keys = Array.isArray(s3KeyOrKeys) ? s3KeyOrKeys : [s3KeyOrKeys];
 
     if (IS_MOCK) {
       await new Promise((r) => setTimeout(r, 400));
@@ -487,18 +526,29 @@ export const apiService = {
       const student = list.find((s) => s.studentId === studentId);
       if (!student) throw new Error('Không tìm thấy sinh viên trong lớp');
 
-      // Generate 2-3 mock biometric face identifiers
-      const newFaceId = `face-biometric-${Date.now().toString(36)}`;
-      student.faceIds = Array.from(new Set([...(student.faceIds || []), newFaceId]));
+      const newFaceIds = keys.map(
+        (_, index) => `face-biometric-${Date.now().toString(36)}-${index + 1}`
+      );
+      student.faceIds = Array.from(new Set([...(student.faceIds || []), ...newFaceIds]));
       student.consentAt = consentAt;
       student.updatedAt = new Date().toISOString();
 
       return {
-        message: 'Đăng ký đặc trưng khuôn mặt thành công',
+        message: `Đã đăng ký ${keys.length}/${keys.length} ảnh.`,
         faceIds: student.faceIds,
-        rawPhotoPurged: true
+        rawPhotoPurged: true,
+        registeredCount: keys.length,
+        photoResults: keys.map((_, index) => ({
+          photo: index + 1,
+          registered: true,
+          rawPhotoPurged: true
+        }))
       };
     }
+
+    const payload = Array.isArray(s3KeyOrKeys)
+      ? { consentAgreed, consentAt, s3Keys: keys }
+      : { consentAgreed, consentAt, s3Key: keys[0] };
 
     const res = await fetch(`${API_BASE_URL}/classes/${classId}/students/${studentId}/enroll`, {
       method: 'POST',
@@ -506,16 +556,10 @@ export const apiService = {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`
       },
-      body: JSON.stringify({
-        consentAgreed,
-        consentAt,
-        s3Key
-      })
+      body: JSON.stringify(payload)
     });
 
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Lỗi xử lý trích xuất khuôn mặt');
-    return data;
+    return parseApiResponse<EnrollmentProcessResult>(res, 'Lỗi xử lý trích xuất khuôn mặt');
   },
 
   // =========================================================================
@@ -546,9 +590,10 @@ export const apiService = {
     const res = await fetch(`${API_BASE_URL}/classes/${classId}/attendance/upload-url`, {
       headers: { Authorization: `Bearer ${token}` }
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Lỗi cấp URL tải ảnh lớp học');
-    return data;
+    return parseApiResponse<{ presignedPost: PresignedPost; s3Key: string; sessionId: string }>(
+      res,
+      'Lỗi cấp URL tải ảnh lớp học'
+    );
   },
 
   async waitForAttendanceResult(
@@ -653,9 +698,7 @@ export const apiService = {
         await new Promise((resolve) => setTimeout(resolve, 2000));
         continue;
       }
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Không thể đọc kết quả điểm danh.');
-      return data;
+      return parseApiResponse<ScanResult>(response, 'Không thể đọc kết quả điểm danh.');
     }
     throw new Error('Chưa nhận được kết quả. Hãy kiểm tra lại phiên quét.');
   },
@@ -729,9 +772,7 @@ export const apiService = {
       },
       body: JSON.stringify({ records })
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Lỗi xác nhận điểm danh');
-    return data;
+    return parseApiResponse<AttendanceConfirmResult>(res, 'Lỗi xác nhận điểm danh');
   },
 
   async retryAbsenceEmail(
@@ -739,7 +780,14 @@ export const apiService = {
     classId: string,
     sessionId: string,
     studentId: string
-  ): Promise<{ success: boolean; emailStatus: 'sent' | 'failed'; emailError?: string; emailSentAt?: string }> {
+  ): Promise<{
+    success?: boolean;
+    message?: string;
+    studentId?: string;
+    emailStatus: 'sent' | 'failed';
+    emailError?: string;
+    emailSentAt?: string;
+  }> {
     if (IS_MOCK) {
       await new Promise((r) => setTimeout(r, 400));
       const sessions = mockSessions[classId] || [];
@@ -773,9 +821,13 @@ export const apiService = {
       },
       body: JSON.stringify({ studentId })
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Lỗi gửi lại email cảnh báo');
-    return data;
+    return parseApiResponse<{
+      message?: string;
+      studentId?: string;
+      emailStatus: 'sent' | 'failed';
+      emailError?: string;
+      emailSentAt?: string;
+    }>(res, 'Lỗi gửi lại email cảnh báo');
   },
 
   // =========================================================================
@@ -791,9 +843,21 @@ export const apiService = {
     const res = await fetch(`${API_BASE_URL}/classes/${classId}/attendance/sessions`, {
       headers: { Authorization: `Bearer ${token}` }
     });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return data.sessions || [];
+    const data = await parseApiResponse<{ sessions?: SessionHistoryItem[] }>(
+      res,
+      'Lỗi tải lịch sử điểm danh'
+    );
+    return (data.sessions || []).map((sess) => ({
+      ...sess,
+      records: Array.isArray(sess.records)
+        ? sess.records.map((rec) => ({
+            ...rec,
+            similarity: Number(rec.similarity) || 0,
+            emailError: rec.emailError || undefined,
+            emailSentAt: rec.emailSentAt || undefined
+          }))
+        : []
+    }));
   },
 
   async exportAttendanceCsv(token: string, classId: string, sessionId: string): Promise<string> {
@@ -823,8 +887,7 @@ export const apiService = {
     const res = await fetch(`${API_BASE_URL}/classes/${classId}/attendance/${sessionId}/export`, {
       headers: { Authorization: `Bearer ${token}` }
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Lỗi xuất file CSV');
+    const data = await parseApiResponse<{ csv: string }>(res, 'Lỗi xuất file CSV');
     return data.csv;
   }
 };

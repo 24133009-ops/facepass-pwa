@@ -35,7 +35,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const [totalEmailsSent, setTotalEmailsSent] = useState<number | null>(null);
   const [hasLoadedClasses, setHasLoadedClasses] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [historyNotice, setHistoryNotice] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
@@ -44,7 +43,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       if (!token) return;
       setIsLoading(true);
       setError(null);
-      setHistoryNotice(null);
       setHasLoadedClasses(false);
       setClasses([]);
       setSessions([]);
@@ -88,26 +86,26 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
         const hasCompleteRecords = allSessions.every(sess => Array.isArray(sess.records));
         if (!hasCompleteRecords) failures.push('chi tiết kết quả điểm danh');
-        // Empty history may also be an HTTP error hidden by the existing API service.
-        const hasEmptyHistory = sessionResults.some(result => result.status === 'fulfilled' && result.value.length === 0);
-        if (hasEmptyHistory) {
-          setHistoryNotice('Một số lớp chưa có lịch sử để tổng hợp. Thử tải lại nếu lớp đã có buổi điểm danh.');
-        }
-        if (sessionResults.every(result => result.status === 'fulfilled') && !hasEmptyHistory && hasCompleteRecords && allSessions.length > 0) {
-          let totalPresent = 0;
-          let totalRecords = 0;
-          let emailsSent = 0;
+        if (sessionResults.every(result => result.status === 'fulfilled') && hasCompleteRecords) {
+          if (allSessions.length === 0) {
+            setAverageAttendance(null);
+            setTotalEmailsSent(0);
+          } else {
+            let totalPresent = 0;
+            let totalRecords = 0;
+            let emailsSent = 0;
 
-          for (const sess of allSessions) {
-            if (sess.records) {
-              totalRecords += sess.records.length;
-              totalPresent += sess.records.filter((r) => r.status === 'present').length;
-              emailsSent += sess.records.filter((r) => r.emailStatus === 'sent').length;
+            for (const sess of allSessions) {
+              if (sess.records) {
+                totalRecords += sess.records.length;
+                totalPresent += sess.records.filter((r) => r.status === 'present').length;
+                emailsSent += sess.records.filter((r) => r.emailStatus === 'sent').length;
+              }
             }
-          }
 
-          setAverageAttendance(totalRecords > 0 ? Math.round((totalPresent / totalRecords) * 100) : null);
-          setTotalEmailsSent(totalRecords > 0 ? emailsSent : null);
+            setAverageAttendance(totalRecords > 0 ? Math.round((totalPresent / totalRecords) * 100) : null);
+            setTotalEmailsSent(emailsSent);
+          }
         }
         if (failures.length > 0) {
           setError(`Không thể tải đầy đủ ${failures.join('; ')}. Một số thống kê chưa có dữ liệu.`);
@@ -152,9 +150,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           </p>
         </div>
 
-        {(error || historyNotice) && (
-          <div role={error ? 'alert' : 'status'} className={`flex items-center justify-between gap-3 rounded-2xl border p-4 text-sm ${error ? 'border-red-200 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
-            <span>{error || historyNotice}</span>
+        {error && (
+          <div role="alert" className="flex items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            <span>{error}</span>
             <button type="button" disabled={isLoading} onClick={() => setRetryCount(count => count + 1)} className="shrink-0 font-semibold underline disabled:opacity-50">
               Thử lại
             </button>
