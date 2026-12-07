@@ -119,7 +119,7 @@ sam validate --lint --template-file backend/template.yaml --region ap-southeast-
 .\.venv\Scripts\python.exe scripts/check_docs_links.py
 ```
 
-`scripts/check.ps1` cũ vẫn chọn Python 3.14 và build dist, không dùng để suy ra runtime 3.12 đã được kiểm thử. Windows có thể khóa dist/cache: dùng thư mục build mới; Playwright đã tạo output riêng mỗi lượt. Khi không tải được Chromium, có thể đặt `PLAYWRIGHT_EXECUTABLE_PATH` tới Chrome tương thích đã cài; dùng profile tạm.
+Dùng các lệnh riêng ở trên hoặc workflow CI để kiểm tra đúng Python 3.12. Windows có thể khóa dist/cache: dùng thư mục build mới; Playwright đã tạo output riêng mỗi lượt. Khi không tải được Chromium, có thể đặt `PLAYWRIGHT_EXECUTABLE_PATH` tới Chrome tương thích đã cài; dùng profile tạm.
 
 </details>
 
