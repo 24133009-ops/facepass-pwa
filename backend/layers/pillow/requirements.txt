@@ -1,5 +1,5 @@
 # Keep the layer and function packages on the same tested dependency versions.
-Pillow==12.3.0
+Pillow==13.0.0
 boto3==1.43.125
 botocore==1.43.125
 s3transfer==0.19.3

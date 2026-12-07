@@ -69,7 +69,7 @@ export async function compressImage(
 
       // Progressive quality reduction loop: 0.85 -> 0.70 if > 4.5MB (4.5 * 1024 * 1024 bytes)
       const MAX_SIZE_BYTES = 4.5 * 1024 * 1024; // 4.5MB limit
-      let quality = 0.85;
+      const quality = 0.85;
 
       const attemptBlobGeneration = (currentQuality: number) => {
         outCanvas.toBlob(

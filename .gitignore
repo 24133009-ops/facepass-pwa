@@ -10,6 +10,9 @@
 /evaluation-results/
 /coverage.xml
 /.coverage
+/.ruff_cache/
+/.pytest_cache/
+/frontend/coverage/
 __pycache__/
 *.py[cod]
 *$py.class

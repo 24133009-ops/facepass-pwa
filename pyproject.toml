@@ -1,0 +1,15 @@
+[tool.ruff]
+target-version = "py312"
+extend-exclude = [".portfolio-tools", ".runtime-py312", ".aws-sam", "node_modules"]
+
+[tool.ruff.lint]
+select = ["E9", "F63", "F7", "F82"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["backend/src"]
+addopts = "--strict-markers"
+
+[tool.coverage.run]
+source = ["backend/src"]
+omit = ["*/.runtime-py312/*"]
