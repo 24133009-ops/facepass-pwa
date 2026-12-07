@@ -8,4 +8,4 @@ Nội dung hữu ích: commit/phạm vi bị ảnh hưởng, bước tái hiện
 
 Nếu nghi lộ secret thật, người quản trị cần thu hồi/rotate theo quy trình của dịch vụ trước, xác định phạm vi và làm sạch lịch sử có phối hợp. Xóa file ở commit mới không thu hồi secret hoặc xóa khỏi Git history. Không tự force push hay thay tài nguyên AWS trong tác vụ hardening.
 
-Kiểm tra tự động hiện có: CI Gitleaks lịch sử Git (redact), pip-audit requirements runtime, npm audit gate high, lint/tests/infra validation. Đây không phải pentest hay chứng nhận bảo mật. Các rủi ro còn lại nằm trong [threat model](docs/THREAT_MODEL.md) và [privacy](docs/PRIVACY.md).
+Kiểm tra tự động hiện có: CI Gitleaks lịch sử Git (redact), pip-audit requirements runtime, npm audit gate high, lint/tests/infra validation. Đây không phải pentest hay chứng nhận bảo mật. Xem [rủi ro](README.md#risks) và [quyền riêng tư](README.md#privacy) trong README chính.
