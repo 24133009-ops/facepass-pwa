@@ -18,6 +18,30 @@ Parameters:
     Type: Number
     Default: 5
     Description: Monthly budget limit in USD.
+  RawPhotoRetentionDays:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    MaxValue: 7
+  TempResultRetentionDays:
+    Type: Number
+    Default: 7
+    MinValue: 1
+    MaxValue: 30
+  TempSessionRetentionDays:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    MaxValue: 7
+  LambdaLogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90]
+  ApiConnectOrigin:
+    Type: String
+    Default: https://*.execute-api.ap-southeast-1.amazonaws.com
+    AllowedPattern: '^https://[a-z0-9*.-]+$'
+    Description: CSP API origin. Narrow to exact ApiUrl host after initial stack outputs; no path or trailing slash.
 
 Globals:
   Function:
@@ -39,6 +63,7 @@ Globals:
         ALLOWED_ORIGIN: !Sub "https://${FrontendDistribution.DomainName}"
         LOCAL_ORIGIN: "http://localhost:5173"
         GEOFENCE_RADIUS_METERS: '150'
+        TEMP_SESSION_RETENTION_DAYS: !Ref TempSessionRetentionDays
 
 Resources:
   # =========================================================================
@@ -148,6 +173,9 @@ Resources:
     Type: AWS::DynamoDB::Table
     Properties:
       TableName: !Sub "facepass-sessions-${Stage}"
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: classId
@@ -194,9 +222,22 @@ Resources:
         RestrictPublicBuckets: true
       LifecycleConfiguration:
         Rules:
-          - Id: AutoDeleteTempRawPhotosAfter1Day
+          - Id: EnrollmentRawPhotoRetention
+            Prefix: enrollments/
             Status: Enabled
-            ExpirationInDays: 1
+            ExpirationInDays: !Ref RawPhotoRetentionDays
+          - Id: AttendanceRawPhotoRetention
+            Prefix: attendance/
+            Status: Enabled
+            ExpirationInDays: !Ref RawPhotoRetentionDays
+          - Id: TemporaryResultRetention
+            Prefix: results/
+            Status: Enabled
+            ExpirationInDays: !Ref TempResultRetentionDays
+          - Id: AbortIncompleteUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
       CorsConfiguration:
         CorsRules:
           - AllowedHeaders: ["*"]
@@ -209,6 +250,21 @@ Resources:
   # =========================================================================
   # 5. FRONTEND HOSTING: Private S3 Bucket + CloudFront OAC
   # =========================================================================
+  PhotoBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref PhotoStorageBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource: [!GetAtt PhotoStorageBucket.Arn, !Sub '${PhotoStorageBucket.Arn}/*']
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
   FrontendAppBucket:
     Type: AWS::S3::Bucket
     Properties:
@@ -247,6 +303,7 @@ Resources:
             S3OriginConfig:
               OriginAccessIdentity: ""
         DefaultCacheBehavior:
+          ResponseHeadersPolicyId: !Ref FrontendSecurityHeaders
           TargetOriginId: S3FrontendOrigin
           ViewerProtocolPolicy: redirect-to-https
           AllowedMethods: [GET, HEAD, OPTIONS]
@@ -266,6 +323,28 @@ Resources:
             ResponsePagePath: /index.html
             ErrorCachingMinTTL: 10
 
+  FrontendSecurityHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub facepass-security-${Stage}
+        SecurityHeadersConfig:
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            IncludeSubdomains: true
+            Override: true
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            FrameOption: DENY
+            Override: true
+          ReferrerPolicy:
+            ReferrerPolicy: no-referrer
+            Override: true
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: !Sub "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'self' https://facepass-photos-${AWS::AccountId}-${Stage}.s3.${AWS::Region}.amazonaws.com https://s3.${AWS::Region}.amazonaws.com; connect-src 'self' ${ApiConnectOrigin} https://cognito-idp.${AWS::Region}.amazonaws.com https://facepass-photos-${AWS::AccountId}-${Stage}.s3.${AWS::Region}.amazonaws.com https://s3.${AWS::Region}.amazonaws.com; upgrade-insecure-requests"
+
   FrontendBucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -273,6 +352,14 @@ Resources:
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource: [!GetAtt FrontendAppBucket.Arn, !Sub '${FrontendAppBucket.Arn}/*']
+            Condition:
+              Bool:
+                aws:SecureTransport: false
           - Sid: AllowCloudFrontServicePrincipalReadOnly
             Effect: Allow
             Principal:
@@ -506,6 +593,27 @@ Resources:
   # =========================================================================
   # 8. COST GOVERNANCE: AWS Budgets Warning Alarm (Cap at 5 USD)
   # =========================================================================
+  ClassesLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/facepass-classes-${Stage}
+      RetentionInDays: !Ref LambdaLogRetentionDays
+  StudentsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/facepass-students-${Stage}
+      RetentionInDays: !Ref LambdaLogRetentionDays
+  EnrollmentLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/facepass-enrollment-${Stage}
+      RetentionInDays: !Ref LambdaLogRetentionDays
+  AttendanceLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/facepass-attendance-${Stage}
+      RetentionInDays: !Ref LambdaLogRetentionDays
+
   MonthlyCostBudget:
     Type: AWS::Budgets::Budget
     Properties:

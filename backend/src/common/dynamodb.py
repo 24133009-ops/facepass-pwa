@@ -4,6 +4,7 @@ import boto3
 from botocore.config import Config
 from decimal import Decimal
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Optional, Any
 
@@ -131,7 +132,8 @@ def save_session(class_id: str, session_id: str, status: str = "draft") -> Dict[
 
 def get_session(class_id: str, session_id: str) -> Optional[Dict[str, Any]]:
     res = sessions_tbl.get_item(Key={"classId": class_id, "sessionId": session_id}, ConsistentRead=True)
-    return res.get("Item")
+    item = res.get("Item")
+    return item if item and ("expiresAt" not in item or item["expiresAt"] > int(time.time())) else None
 
 def mark_session_confirmed(class_id: str, session_id: str, emails_sent_at: Optional[str] = None):
     sessions_tbl.update_item(
@@ -214,10 +216,11 @@ def get_session_attendance(session_id: str) -> List[Dict[str, Any]]:
     )
 
 def get_sessions_by_class(class_id: str) -> List[Dict[str, Any]]:
-    return _all_items(sessions_tbl, "query", ConsistentRead=True,
+    items = _all_items(sessions_tbl, "query", ConsistentRead=True,
         KeyConditionExpression="classId = :c",
         ExpressionAttributeValues={":c": class_id}
     )
+    return [item for item in items if "expiresAt" not in item or item["expiresAt"] > int(time.time())]
 
 
 def begin_enrollment(class_id, student_id, operation_id, consent):
@@ -294,7 +297,8 @@ def revoke_student_biometrics(class_id, student_id):
 def claim_scan(class_id, session_id, manifest):
     try:
         sessions_tbl.put_item(Item={"classId": class_id, "sessionId": session_id,
-            "status": "scanning", "manifest": manifest, "startedAt": datetime.now(timezone.utc).isoformat()},
+            "status": "scanning", "manifest": manifest, "startedAt": datetime.now(timezone.utc).isoformat(),
+            "expiresAt": int(time.time()) + int(os.environ.get("TEMP_SESSION_RETENTION_DAYS", "1")) * 86400},
             ConditionExpression="attribute_not_exists(sessionId)")
         return True
     except Exception as exc:
@@ -325,12 +329,12 @@ def claim_confirmation(class_id, session_id, digest):
     # resume the same payload after its short lease, but may never change decisions.
     now = datetime.now(timezone.utc)
     return _conditional_update(sessions_tbl, Key={"classId": class_id, "sessionId": session_id},
-        UpdateExpression="SET #s = :busy, confirmDigest = :digest, confirmLockedAt = :now",
-        ConditionExpression="attribute_exists(sessionId) AND (#s = :draft OR "
+        UpdateExpression="SET #s = :busy, confirmDigest = :digest, confirmLockedAt = :now REMOVE expiresAt",
+        ConditionExpression="attribute_exists(sessionId) AND (attribute_not_exists(expiresAt) OR expiresAt > :epoch) AND (#s = :draft OR "
                             "(#s = :busy AND confirmDigest = :digest AND confirmLockedAt < :cutoff))",
         ExpressionAttributeNames={"#s": "status"},
         ExpressionAttributeValues={":draft": "draft", ":busy": "confirming", ":digest": digest,
-            ":now": now.isoformat(), ":cutoff": (now - timedelta(seconds=120)).isoformat()})
+            ":now": now.isoformat(), ":epoch": int(time.time()), ":cutoff": (now - timedelta(seconds=120)).isoformat()})
 
 
 def initialize_attendance(session_id, records):
