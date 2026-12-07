@@ -1,4 +1,15 @@
 # Python
+/.portfolio-tools/
+/frontend/.portfolio-build/
+/frontend/test-results/
+/frontend/playwright-report/
+/evaluation-data/
+/evaluation-data/**/*.jpg
+/evaluation-data/**/*.jpeg
+/evaluation-data/**/*.png
+/evaluation-results/
+/coverage.xml
+/.coverage
 __pycache__/
 *.py[cod]
 *$py.class
