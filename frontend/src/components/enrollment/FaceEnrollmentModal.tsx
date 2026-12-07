@@ -67,35 +67,45 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({
     try {
       const consentTimestamp = new Date().toISOString();
 
-      // 1. Get Presigned POST Upload URL
-      const { presignedPost, s3Key } = await apiService.getEnrollmentUploadUrl(
-        token,
-        classId,
-        student.studentId
+      // 1. Get Presigned POST Upload URLs & upload all 2-3 compressed JPEG photos
+      const uploadedKeys = await Promise.all(
+        capturedPhotos.map(async (photo) => {
+          const { presignedPost, s3Key } = await apiService.getEnrollmentUploadUrl(
+            token,
+            classId,
+            student.studentId
+          );
+          await apiService.uploadToPresignedPost(presignedPost, photo.blob);
+          return s3Key;
+        })
       );
 
-      // 2. Upload primary compressed JPEG image using FormData (Server fields first, 'file' last)
-      const primaryPhoto = capturedPhotos[0];
-      await apiService.uploadToPresignedPost(presignedPost, primaryPhoto.blob);
-
-      // 3. Process Face Indexing & Purge Raw Photo
+      // 2. Process Face Indexing for all uploaded photos & Purge Raw Photos
       const res = await apiService.processEnrollment(
         token,
         classId,
         student.studentId,
         consentAgreed,
         consentTimestamp,
-        s3Key
+        uploadedKeys
       );
 
+      const failedPhotos = (res.photoResults || []).filter((item) => !item.registered);
+      const partialNote =
+        failedPhotos.length > 0
+          ? ` (${failedPhotos.length} ảnh không đạt chất lượng đã được bỏ qua: ${failedPhotos
+              .map((item) => `#${item.photo}: ${item.error || 'Lỗi'}`)
+              .join('; ')})`
+          : '';
+
       setSuccessMessage(
-        `${res.message}. Vector đặc trưng đã được lưu vào Rekognition và ảnh gốc đã được hủy an toàn khỏi S3.`
+        `${res.message} Vector đặc trưng đã được lưu vào Rekognition và ảnh gốc đã được hủy an toàn khỏi S3.${partialNote}`
       );
 
       setTimeout(() => {
         onSuccess();
         handleClose();
-      }, 1500);
+      }, 1800);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Đăng ký khuôn mặt thất bại');
     } finally {
@@ -112,7 +122,7 @@ export const FaceEnrollmentModal: React.FC<FaceEnrollmentModalProps> = ({
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} closeOnBackdrop={false} title="Đăng Ký Khuôn Mặt Sinh Viên">
+    <Modal isOpen={isOpen} onClose={isSubmitting ? () => {} : handleClose} closeOnBackdrop={false} title="Đăng Ký Khuôn Mặt Sinh Viên">
       <div className="space-y-4">
         {/* Student Target Banner */}
         <div className="p-3 bg-blue-50 rounded-2xl border border-blue-200 flex items-center justify-between">

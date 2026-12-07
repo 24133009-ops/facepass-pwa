@@ -7,8 +7,7 @@ import {
   HelpCircle,
   Send,
   Mail,
-  Users,
-  GripVertical
+  Users
 } from 'lucide-react';
 import { ScanResult, AttendanceRecord } from '../../types';
 import { apiService } from '../../services/api';
@@ -106,6 +105,7 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [confirmResult, setConfirmResult] = useState<{
     emailsDispatched: number;
+    emailsFailed: number;
     message: string;
   } | null>(null);
 
@@ -174,6 +174,7 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
 
       setConfirmResult({
         emailsDispatched: res.emailsDispatched,
+        emailsFailed: res.emailsFailed || 0,
         message: res.message
       });
 
@@ -192,7 +193,7 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
 
   return (
     <>
-      <Modal isOpen={isOpen} onClose={onClose} closeOnBackdrop={false} title="Đối Soát Kết Quả Nhận Diện AI">
+      <Modal isOpen={isOpen} onClose={isSubmitting ? () => {} : onClose} closeOnBackdrop={false} title="Đối Soát Kết Quả Nhận Diện AI">
         <div className="space-y-4">
           {/* Top Session Metric Card */}
           <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
@@ -292,7 +293,6 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
                     >
                       <div className="flex-1 min-w-0 space-y-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <GripVertical className="w-4 h-4 text-amber-400 opacity-60 shrink-0" aria-hidden="true" />
                           <span className="font-mono text-xs font-bold text-amber-800">
                             {record.studentId}
                           </span>
@@ -347,7 +347,6 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
                     >
                       <div className="flex-1 min-w-0 space-y-1">
                         <div className="flex items-center gap-1.5">
-                          <GripVertical className="w-4 h-4 text-slate-300 opacity-60 shrink-0" aria-hidden="true" />
                           <span className="font-mono text-xs font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
                             {record.studentId}
                           </span>
@@ -390,7 +389,6 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
                     >
                       <div className="flex-1 min-w-0 space-y-1">
                         <div className="flex items-center gap-1.5">
-                          <GripVertical className="w-4 h-4 text-rose-300 opacity-60 shrink-0" aria-hidden="true" />
                           <span className="font-mono text-xs font-bold text-red-700 bg-red-50 px-1.5 py-0.5 rounded">
                             {record.studentId}
                           </span>
@@ -449,7 +447,7 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
               </span>
             </Button>
 
-            <Button type="button" variant="outline" onClick={onClose} size="lg">
+            <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting} size="lg">
               Đóng
             </Button>
           </div>
@@ -460,7 +458,7 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
       <Modal
         isOpen={isConfirmDialogOpen}
         closeOnBackdrop={false}
-        onClose={() => setIsConfirmDialogOpen(false)}
+        onClose={isSubmitting ? () => {} : () => setIsConfirmDialogOpen(false)}
         title="Xác Nhận Chốt Buổi Học & Gửi Email Cảnh Báo"
       >
         <div className="space-y-4">
@@ -471,6 +469,11 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
               <p className="text-xs text-emerald-800">
                 Đã gửi thông báo cảnh báo tới máy chủ mail cho <strong>{confirmResult.emailsDispatched}</strong> sinh viên vắng mặt.
               </p>
+              {confirmResult.emailsFailed > 0 && (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2">
+                  Có <strong>{confirmResult.emailsFailed}</strong> email gửi thất bại. Bạn có thể bấm <strong>Gửi lại</strong> trong mục Lịch sử &rarr; Chi tiết.
+                </p>
+              )}
             </div>
           ) : (
             <>
