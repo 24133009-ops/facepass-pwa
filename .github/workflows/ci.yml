@@ -36,6 +36,8 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
   infra:
     runs-on: ubuntu-latest
     timeout-minutes: 15

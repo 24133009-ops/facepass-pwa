@@ -17,6 +17,14 @@ const API_BASE_URL = RAW_API_URL ? `${RAW_API_URL}/api` : '/api';
 const COGNITO_REGION = import.meta.env.VITE_COGNITO_REGION || 'ap-southeast-1';
 const COGNITO_CLIENT_ID = import.meta.env.VITE_COGNITO_CLIENT_ID || '';
 
+async function request(...args: Parameters<typeof fetch>): Promise<Response> {
+  const response = await fetch(...args);
+  if (response.status === 429) {
+    throw new Error('Quá nhiều yêu cầu (429). Vui lòng chờ một lát rồi thử lại.');
+  }
+  return response;
+}
+
 // In-Memory Storage for Mock Mode (Preserved across SPA transitions)
 let mockClasses: ClassItem[] = [...INITIAL_CLASSES];
 const mockStudents: Record<string, StudentItem[]> = JSON.parse(JSON.stringify(INITIAL_STUDENTS));
@@ -74,7 +82,7 @@ export const apiService = {
 
     // PRODUCTION MODE: Direct AWS Cognito InitiateAuth (USER_PASSWORD_AUTH)
     if (COGNITO_CLIENT_ID) {
-      const res = await fetch(`https://cognito-idp.${COGNITO_REGION}.amazonaws.com/`, {
+      const res = await request(`https://cognito-idp.${COGNITO_REGION}.amazonaws.com/`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-amz-json-1.1',
@@ -110,7 +118,7 @@ export const apiService = {
     }
 
     // Fallback: If custom API proxy is configured
-    const res = await fetch(`${API_BASE_URL}/auth/login`, {
+    const res = await request(`${API_BASE_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: trimmedEmail, password: pass })
@@ -155,7 +163,7 @@ export const apiService = {
 
     // PRODUCTION MODE: Direct AWS Cognito RespondToAuthChallenge
     if (COGNITO_CLIENT_ID) {
-      const res = await fetch(`https://cognito-idp.${COGNITO_REGION}.amazonaws.com/`, {
+      const res = await request(`https://cognito-idp.${COGNITO_REGION}.amazonaws.com/`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-amz-json-1.1',
@@ -184,7 +192,7 @@ export const apiService = {
       };
     }
 
-    const res = await fetch(`${API_BASE_URL}/auth/respond-new-password`, {
+    const res = await request(`${API_BASE_URL}/auth/respond-new-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ session: tempSession, newPassword: newPass })
@@ -213,7 +221,7 @@ export const apiService = {
       }));
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes`, {
+    const res = await request(`${API_BASE_URL}/classes`, {
       headers: { Authorization: `Bearer ${token}` }
     });
     const data = await res.json();
@@ -232,7 +240,7 @@ export const apiService = {
       };
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}`, {
+    const res = await request(`${API_BASE_URL}/classes/${classId}`, {
       headers: { Authorization: `Bearer ${token}` }
     });
     const data = await res.json();
@@ -261,7 +269,7 @@ export const apiService = {
       return newClass;
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes`, {
+    const res = await request(`${API_BASE_URL}/classes`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -283,7 +291,7 @@ export const apiService = {
       return mockStudents[classId] || [];
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/students`, {
+    const res = await request(`${API_BASE_URL}/classes/${classId}/students`, {
       headers: { Authorization: `Bearer ${token}` }
     });
     const data = await res.json();
@@ -323,7 +331,7 @@ export const apiService = {
       return newStudent;
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/students`, {
+    const res = await request(`${API_BASE_URL}/classes/${classId}/students`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -380,7 +388,7 @@ export const apiService = {
       return imported;
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/students`, {
+    const res = await request(`${API_BASE_URL}/classes/${classId}/students`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -401,7 +409,7 @@ export const apiService = {
       return;
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/students/${studentId}`, {
+    const res = await request(`${API_BASE_URL}/classes/${classId}/students/${studentId}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` }
     });
@@ -427,7 +435,7 @@ export const apiService = {
     });
     formData.append('file', fileBlob, 'photo.jpg');
 
-    const res = await fetch(presignedPost.url, {
+    const res = await request(presignedPost.url, {
       method: 'POST',
       body: formData
     });
@@ -465,7 +473,7 @@ export const apiService = {
 
     const query = new URLSearchParams({ sampleIndex: String(sampleIndex) });
     if (operationId) query.set('operationId', operationId);
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/students/${studentId}/enrollment-url?${query}`, {
+    const res = await request(`${API_BASE_URL}/classes/${classId}/students/${studentId}/enrollment-url?${query}`, {
       headers: { Authorization: `Bearer ${token}` }
     });
     const data = await res.json();
@@ -505,7 +513,7 @@ export const apiService = {
       };
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/students/${studentId}/enroll`, {
+    const res = await request(`${API_BASE_URL}/classes/${classId}/students/${studentId}/enroll`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -554,7 +562,7 @@ export const apiService = {
 
     const query = new URLSearchParams({ sampleIndex: String(sampleIndex) });
     if (sessionId) query.set('sessionId', sessionId);
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/attendance/upload-url?${query}`, {
+    const res = await request(`${API_BASE_URL}/classes/${classId}/attendance/upload-url?${query}`, {
       headers: { Authorization: `Bearer ${token}` }
     });
     const data = await res.json();
@@ -655,7 +663,7 @@ export const apiService = {
       };
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/attendance/scan`, {
+    const res = await request(`${API_BASE_URL}/classes/${classId}/attendance/scan`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -730,7 +738,7 @@ export const apiService = {
       };
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/attendance/${sessionId}/confirm`, {
+    const res = await request(`${API_BASE_URL}/classes/${classId}/attendance/${sessionId}/confirm`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -774,7 +782,7 @@ export const apiService = {
       };
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/attendance/${sessionId}/retry-email`, {
+    const res = await request(`${API_BASE_URL}/classes/${classId}/attendance/${sessionId}/retry-email`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -797,7 +805,7 @@ export const apiService = {
     }
 
     // In production, fetch confirmed sessions for class
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/attendance/sessions`, {
+    const res = await request(`${API_BASE_URL}/classes/${classId}/attendance/sessions`, {
       headers: { Authorization: `Bearer ${token}` }
     });
     if (!res.ok) throw new Error('Không thể tải lịch sử điểm danh; vui lòng thử lại');
@@ -829,7 +837,7 @@ export const apiService = {
       });
     }
 
-    const res = await fetch(`${API_BASE_URL}/classes/${classId}/attendance/${sessionId}/export`, {
+    const res = await request(`${API_BASE_URL}/classes/${classId}/attendance/${sessionId}/export`, {
       headers: { Authorization: `Bearer ${token}` }
     });
     const data = await res.json();
