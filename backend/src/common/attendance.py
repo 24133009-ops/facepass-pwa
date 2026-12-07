@@ -7,6 +7,7 @@ from common import dynamodb as db, rekognition as rek, mailer
 from common.operations import (RequestError, identifier, image_keys, purge_photos, require_time, session_time_label)
 from common.log_utils import log_error
 from common.recognition_config import settings
+from common.images import read_jpeg
 
 
 def scan(body, class_id, class_info, prefix, s3, bucket, context):
@@ -25,23 +26,37 @@ def scan(body, class_id, class_info, prefix, s3, bucket, context):
         students = db.get_students_by_class(class_id)
         roster = {student["studentId"]: student for student in students}
         matches, unknowns = {}, []
+        flags, flagged_students = [], set()
         face_count = 0
         for photo_index, key in enumerate(keys):
             require_time(context, 6000)
-            image = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+            image = read_jpeg(s3.get_object(Bucket=bucket, Key=key))
             faces = rek.detect_and_crop_all_faces(image, padding_ratio=0.20)
             if not faces:
                 raise RequestError("Ảnh không có khuôn mặt; không lập danh sách vắng. Vui lòng chụp lại.", 422)
             face_count += len(faces)
             if face_count > 60:
                 raise RequestError("Lượt quét vượt giới hạn 60 khuôn mặt; hãy chia nhóm nhỏ hơn", 422)
-            for face in faces:
+            photo_matches = {}
+            for face_index, face in enumerate(faces):
                 require_time(context, 4000)
                 match = rek.search_face_in_collection(class_info.get("collectionId", f"facepass-{class_id}"),
                                                        face["croppedBytes"], threshold=settings.search)
                 student = roster.get(match["studentId"]) if match else None
                 if student and student.get("faceIds") and not student.get("dataState"):
                     sid = match["studentId"]
+                    reasons = []
+                    if sid in photo_matches:
+                        reasons.append("duplicate_identity_in_photo")
+                    if match.get("ambiguous"):
+                        reasons.append("ambiguous_identity")
+                    if reasons:
+                        candidates = {sid} | {candidate["studentId"] for candidate in match.get("candidates", [])
+                                              if candidate["studentId"] in roster}
+                        flagged_students.update(candidates)
+                        flags.append({"id": f"{photo_index}:{face_index}", "photoIndex": photo_index,
+                            "boundingBox": face["boundingBox"], "reasons": reasons, "studentIds": sorted(candidates)})
+                    photo_matches[sid] = True
                     if sid not in matches or match["similarity"] > matches[sid]["similarity"]:
                         matches[sid] = {"studentId": sid, "fullName": student.get("fullName", sid),
                             "email": student.get("email", ""), "similarity": match["similarity"],
@@ -54,7 +69,10 @@ def scan(body, class_id, class_info, prefix, s3, bucket, context):
             sid = student["studentId"]
             record = matches.get(sid, {"studentId": sid, "fullName": student.get("fullName", sid),
                 "email": student.get("email", ""), "similarity": 0, "boundingBox": None})
-            if sid in matches:
+            if sid in flagged_students:
+                status = "uncertain"
+                record["reviewReason"] = "Nghi vấn trùng mặt/nhận dạng gần nhau; cần duyệt ảnh"
+            elif sid in matches:
                 status = "present" if record["similarity"] >= settings.present else "uncertain"
             elif not student.get("faceIds") or student.get("dataState"):
                 status = "uncertain"  # No template is not evidence of absence.
@@ -69,7 +87,8 @@ def scan(body, class_id, class_info, prefix, s3, bucket, context):
             "photoCount": len(keys), "rawPhotoPurged": purged,
             "summary": {"totalEnrolled": len(students), "presentCount": len(present),
                 "uncertainCount": len(uncertain), "absentCount": len(absent), "unknownCount": len(unknowns)},
-            "present": present, "uncertain": uncertain, "absent": absent, "unknowns": unknowns}
+            "present": present, "uncertain": uncertain, "absent": absent, "unknowns": unknowns,
+            "reviewFlags": flags}
         if len(json.dumps(result).encode()) > 300000:
             raise RequestError("Kết quả vượt dung lượng an toàn; hãy chia nhóm nhỏ hơn", 422)
         db.finish_scan(class_id, session_id, result)
@@ -104,6 +123,12 @@ def confirm(body, class_id, session_id, class_info, teacher_id, context):
     seen = set()
     canonical = []
     scanned = session.get("scanResult", {})
+    required_flags = {flag["id"] for flag in scanned.get("reviewFlags", [])}
+    reviewed = body.get("reviewedFlags", [])
+    if not isinstance(reviewed, list) or not all(isinstance(flag, str) for flag in reviewed):
+        raise RequestError("Danh sách cờ đã duyệt không hợp lệ")
+    if set(reviewed) != required_flags:
+        raise RequestError("Giảng viên phải duyệt trực quan đủ các cờ nghi vấn trước khi chốt")
     scores = {r["studentId"]: r.get("similarity", 0)
               for group in ("present", "uncertain", "absent") for r in scanned.get(group, [])}
     for record in records:
@@ -131,6 +156,10 @@ def confirm(body, class_id, session_id, class_info, teacher_id, context):
         return confirmation_result(session_id, db.get_session_attendance(session_id))
     if not db.claim_confirmation(class_id, session_id, digest):
         raise RequestError("Buổi học đang được xác nhận; thử lại cùng nội dung sau 120 giây nếu lần trước bị ngắt", 409)
+    before = {r["studentId"]: r["status"] for group in ("present", "uncertain", "absent") for r in scanned.get(group, [])}
+    changes = [{"studentId": record["studentId"], "from": before.get(record["studentId"], "unknown"),
+                "to": record["status"]} for record in canonical if before.get(record["studentId"]) != record["status"]]
+    db.record_confirmation_audit(class_id, session_id, digest, teacher_id, sorted(required_flags), changes)
     existing = {r["studentId"]: r for r in db.get_session_attendance(session_id)}
     db.save_attendance_batch(session_id, canonical)
     # Confirmation is durable even if SSM/SMTP fails or Lambda runs out of time.

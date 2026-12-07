@@ -9,6 +9,8 @@ Comprehensive unit test suite verifying all Task 4-5 security and business logic
 7. Presigned POST enforces content-length-range <= 5MB and Content-Type: image/jpeg.
 """
 import unittest
+import io
+from jpeg_fixture import JPEG
 from unittest.mock import patch, MagicMock
 import json
 import sys
@@ -33,7 +35,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         # New repository operations are tested with conditional-write assertions in
         # test_predeploy_hardening; these handler tests remain network independent.
         for name in ("begin_enrollment", "checkpoint_enrollment", "finish_enrollment",
-                     "fail_enrollment", "claim_student_deletion", "claim_confirmation"):
+                     "fail_enrollment", "claim_student_deletion", "claim_confirmation", "record_confirmation_audit"):
             patcher = patch.object(db, name, return_value=True)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -220,7 +222,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         mock_verify.return_value = (True, {"classId": "cls-01", "collectionId": "facepass-cls-01"})
         mock_get_st.return_value = {"studentId": "SV01", "fullName": "Nguyen Van A", "faceIds": []}
         mock_index.return_value = ([], "Ảnh quá mờ. Vui lòng chụp lại.") # Quality check rejected!
-        mock_s3.get_object.return_value = {"Body": MagicMock(read=lambda: b"fake-jpeg-bytes")}
+        mock_s3.get_object.return_value = {"ContentType": "image/jpeg", "Body": io.BytesIO(JPEG)}
 
         teacher_id = "teacher@example.com"
         expected_key = "enrollments/teacher_example.com/cls-01/SV01.jpg"
@@ -441,7 +443,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         mock_verify.return_value = (True, {"classId": "cls-01", "collectionId": "facepass-cls-01"})
         mock_get_st.return_value = {"studentId": "SV01", "fullName": "Nguyen Van A", "faceIds": []}
         mock_index.return_value = (["face-uuid-1"], "") # success
-        mock_s3.get_object.return_value = {"Body": MagicMock(read=lambda: b"fake-jpeg-bytes")}
+        mock_s3.get_object.return_value = {"ContentType": "image/jpeg", "Body": io.BytesIO(JPEG)}
 
         teacher_id = "teacher@example.com"
         expected_key = "enrollments/teacher_example.com/cls-01/SV01.jpg"

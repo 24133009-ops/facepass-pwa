@@ -12,6 +12,7 @@ from common.operations import (RequestError, identifier, image_keys, validate_co
                                purge_photos, require_time)
 from common import dynamodb as db
 from common import rekognition as rek
+from common.images import read_jpeg
 
 AWS_REGION = os.environ.get("AWS_REGION", "ap-southeast-1")
 s3 = boto3.client("s3", region_name=AWS_REGION,
@@ -98,9 +99,13 @@ def lambda_handler(event, context):
                 raise RequestError("Đã đạt giới hạn mẫu; cần thu hồi dữ liệu cũ trước khi đăng ký lại", 409)
             for key in keys:
                 require_time(context, 8000)
-                image = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+                image = read_jpeg(s3.get_object(Bucket=bucket, Key=key))
                 index_in_flight = True
-                faces, message = rek.index_student_face(collection, student_id, image)
+                try:
+                    faces, message = rek.index_student_face(collection, student_id, image)
+                except RequestError:
+                    index_in_flight = False  # Known pre-index rejection, not an ambiguous mutation.
+                    raise
                 index_in_flight = False
                 indexed.extend(faces)
                 db.checkpoint_enrollment(class_id, student_id, operation_id, indexed)

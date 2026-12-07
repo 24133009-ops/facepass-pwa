@@ -397,6 +397,8 @@ Resources:
               Action:
                 - rekognition:IndexFaces
                 - rekognition:DeleteFaces
+                - rekognition:SearchFacesByImage
+                - rekognition:DescribeCollection
               Resource: !Sub "arn:aws:rekognition:${AWS::Region}:${AWS::AccountId}:collection/facepass-*"
             # DetectFaces operates on raw images and does not support resource-level permissions per AWS IAM specs
             - Effect: Allow

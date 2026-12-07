@@ -347,3 +347,13 @@ def initialize_attendance(session_id, records):
                 raise
 
 
+def record_confirmation_audit(class_id, session_id, digest, actor, reviewed, changes):
+    sessions_tbl.update_item(Key={"classId": class_id, "sessionId": session_id},
+        UpdateExpression="SET confirmationAudit = if_not_exists(confirmationAudit, :audit)",
+        ConditionExpression="confirmDigest = :digest AND #s = :busy",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={":digest": digest, ":busy": "confirming", ":audit": {
+            "actor": actor, "confirmedAt": datetime.now(timezone.utc).isoformat(),
+            "reviewedFlags": reviewed, "changes": changes, "digest": digest}})
+
+

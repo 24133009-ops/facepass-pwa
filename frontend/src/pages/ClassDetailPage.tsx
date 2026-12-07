@@ -739,7 +739,7 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
         {isReviewModalOpen && (
           <AttendanceReviewModal
             isOpen={isReviewModalOpen}
-            onClose={() => setIsReviewModalOpen(false)}
+            onClose={() => { setIsReviewModalOpen(false); setScanResult(null); }}
             scanResult={scanResult}
             classId={classItem.classId}
             onConfirmed={handleAttendanceConfirmed}

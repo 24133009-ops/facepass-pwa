@@ -15,6 +15,7 @@ from botocore.config import Config
 from typing import List, Dict, Any, Tuple, Optional
 from common.log_utils import log_error
 from common.recognition_config import settings
+from common.operations import RequestError
 
 rekognition = boto3.client("rekognition", region_name=os.environ.get("AWS_REGION", "ap-southeast-1"),
     config=Config(connect_timeout=2, read_timeout=4, retries={"total_max_attempts": 1}))
@@ -56,14 +57,43 @@ def index_student_face(collection_id: str, student_id: str, image_bytes: bytes) 
     if len(face_details) > 1:
         return [], "Ảnh chứa nhiều hơn 1 khuôn mặt. Ảnh đăng ký phải chụp đơn lẻ."
         
-    quality = face_details[0].get("Quality", {})
-    brightness = quality.get("Brightness", 50)
-    sharpness = quality.get("Sharpness", 50)
+    face = face_details[0]
+    quality = face.get("Quality", {})
+    brightness = quality.get("Brightness", 0)
+    sharpness = quality.get("Sharpness", 0)
     
     if brightness < settings.brightness:
         return [], "Ảnh quá tối. Vui lòng đứng ở nơi đủ ánh sáng."
     if sharpness < settings.sharpness:
         return [], "Ảnh bị mờ. Vui lòng giữ chắc điện thoại khi chụp."
+
+    with Image.open(io.BytesIO(image_bytes)) as image:
+        box = face.get("BoundingBox", {})
+        size = min(box.get("Width", 0) * image.width, box.get("Height", 0) * image.height)
+    pose = face.get("Pose", {})
+    occluded = face.get("FaceOccluded", {})
+    if (face.get("Confidence", 0) < settings.confidence or size < settings.min_face_pixels
+            or any(abs(pose.get(axis, 180)) > settings.max_pose for axis in ("Yaw", "Pitch", "Roll"))
+            or occluded.get("Value") is not False
+            or occluded.get("Confidence", 0) < settings.occlusion_confidence):
+        return [], "Ảnh cần rõ mặt, đủ lớn, chính diện và không bị che; vui lòng chụp lại."
+
+    # Search each identity, not each stored sample, before any IndexFaces call.
+    try:
+        existing = rekognition.search_faces_by_image(CollectionId=collection_id, Image={"Bytes": image_bytes},
+            FaceMatchThreshold=settings.duplicate_similarity, MaxFaces=100)
+    except Exception as exc:
+        if getattr(exc, "response", {}).get("Error", {}).get("Code") == "InvalidParameterException":
+            # Empty collection can reject a search. Only allow after explicitly
+            # confirming it is empty; do not turn arbitrary AWS failures into no match.
+            if rekognition.describe_collection(CollectionId=collection_id).get("FaceCount") != 0:
+                raise
+            existing = {"FaceMatches": []}
+        else:
+            raise
+    if any(match.get("Face", {}).get("ExternalImageId") != student_id for match in existing.get("FaceMatches", [])):
+        log_error("ENROLLMENT_IDENTITY_CONFLICT")
+        raise RequestError("Khuôn mặt đã khớp hồ sơ sinh viên khác; cần giảng viên đối soát", 409)
 
     # 2. Index face into collection
     index_res = rekognition.index_faces(
@@ -175,16 +205,27 @@ def search_face_in_collection(collection_id: str, face_bytes: bytes, threshold: 
             CollectionId=collection_id,
             Image={"Bytes": face_bytes},
             FaceMatchThreshold=threshold,
-            MaxFaces=1
+            MaxFaces=100
         )
         matches = res.get("FaceMatches", [])
         if matches:
-            matched_face = matches[0]["Face"]
-            similarity = matches[0]["Similarity"]
+            identities = {}
+            for match in matches:
+                identity = match["Face"].get("ExternalImageId")
+                if identity and (identity not in identities or match["Similarity"] > identities[identity]["Similarity"]):
+                    identities[identity] = match
+            ranked = sorted(identities.values(), key=lambda match: match["Similarity"], reverse=True)
+            if not ranked:
+                return None
+            matched_face = ranked[0]["Face"]
+            similarity = ranked[0]["Similarity"]
             return {
                 "studentId": matched_face.get("ExternalImageId"),
                 "faceId": matched_face.get("FaceId"),
-                "similarity": round(float(similarity), 1)
+                "similarity": round(float(similarity), 1),
+                "ambiguous": len(ranked) > 1 and similarity - ranked[1]["Similarity"] < settings.ambiguity_margin,
+                "candidates": [{"studentId": match["Face"]["ExternalImageId"], "similarity": round(float(match["Similarity"]), 1)}
+                               for match in ranked if similarity - match["Similarity"] < settings.ambiguity_margin]
             }
     except Exception as e:
         log_error("REKOGNITION_WARN", e)

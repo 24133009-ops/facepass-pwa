@@ -9,6 +9,7 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 import unittest
+from jpeg_fixture import JPEG, FACE
 from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 from botocore.exceptions import ClientError
@@ -48,7 +49,7 @@ class TestScan(HardeningCase):
         self.search = self.mock("common.rekognition.search_face_in_collection",
                                return_value={"studentId": "s1", "similarity": 94})
         self.s3 = MagicMock()
-        self.s3.get_object.side_effect = lambda **kwargs: {"Body": io.BytesIO(b"jpeg")}
+        self.s3.get_object.side_effect = lambda **kwargs: {"ContentType": "image/jpeg", "Body": io.BytesIO(JPEG)}
         self.keys = ["attendance/t/c/op/0.jpg", "attendance/t/c/op/1.jpg"]
         self.body = {"sessionId": "op", "s3Keys": self.keys}
 
@@ -141,7 +142,7 @@ class TestEnrollment(HardeningCase):
         self.index = self.mock("common.rekognition.index_student_face", side_effect=[(["f1"], ""), (["f2"], "")])
         self.rollback = self.mock("common.rekognition.delete_student_faces_from_collection", return_value=True)
         self.s3 = self.mock("handlers.enrollment_handler.s3")
-        self.s3.get_object.side_effect = lambda **kwargs: {"Body": io.BytesIO(b"jpeg")}
+        self.s3.get_object.side_effect = lambda **kwargs: {"ContentType": "image/jpeg", "Body": io.BytesIO(JPEG)}
         self.body = {"consentAgreed": True, "consentAt": "2026-11-01T12:00:00Z",
             "consentVersion": "2026-12-03", "operationId": "op",
             "s3Keys": [f"enrollments/t/c/s1/op/{index}.jpg" for index in range(2)]}
@@ -219,6 +220,7 @@ class TestConfirm(HardeningCase):
         self.mock("common.dynamodb.get_students_by_class", return_value=[
             {"studentId": "s1", "fullName": "Canonical", "email": "safe@example.com"}])
         self.claim = self.mock("common.dynamodb.claim_confirmation", return_value=True)
+        self.mock("common.dynamodb.record_confirmation_audit")
         self.save = self.mock("common.dynamodb.save_attendance_batch")
         self.mark = self.mock("common.dynamodb.mark_session_confirmed")
         self.mock("common.dynamodb.get_session_attendance", return_value=[])
@@ -336,9 +338,10 @@ class TestRepositoryAndPrivacy(HardeningCase):
 
     def test_empty_index_result_is_rejection(self):
         client = self.mock("common.rekognition.rekognition")
-        client.detect_faces.return_value = {"FaceDetails": [{"Quality": {"Brightness": 90, "Sharpness": 90}}]}
+        client.detect_faces.return_value = {"FaceDetails": [FACE]}
         client.index_faces.return_value = {"FaceRecords": []}
-        faces, message = rek.index_student_face("collection", "student", b"image")
+        client.search_faces_by_image.return_value = {"FaceMatches": []}
+        faces, message = rek.index_student_face("collection", "student", JPEG)
         self.assertEqual(faces, [])
         self.assertTrue(message)
 

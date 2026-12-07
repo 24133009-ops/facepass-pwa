@@ -75,6 +75,9 @@ export interface AttendanceSession {
 }
 
 export interface ScanResult {
+  reviewPhotos?: string[];
+  reviewFlags?: { id: string; photoIndex: number; boundingBox: NonNullable<AttendanceRecord['boundingBox']>;
+    reasons: string[]; studentIds: string[] }[];
   sessionId: string;
   classId: string;
   className: string;

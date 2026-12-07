@@ -104,6 +104,7 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
   const [isConfirmDialogOpen, setIsConfirmDialogOpen] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [reviewedFlags, setReviewedFlags] = useState<string[]>([]);
   const [confirmResult, setConfirmResult] = useState<{
     emailsDispatched: number;
     message: string;
@@ -112,6 +113,7 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
   // Initialize lists when scanResult changes
   React.useEffect(() => {
     if (scanResult) {
+      setReviewedFlags([]);
       setPresentList(scanResult.present);
       setUncertainList(scanResult.uncertain);
       setAbsentList(scanResult.absent);
@@ -154,6 +156,10 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
       setError('Vui lòng phân loại hết sinh viên ở nhóm Cần xác nhận trước khi chốt buổi học.');
       return;
     }
+    if ((scanResult.reviewFlags || []).some(flag => !reviewedFlags.includes(flag.id))) {
+      setError('Vui lòng mở ảnh và xác nhận đã duyệt đủ các cờ nghi vấn.');
+      return;
+    }
 
     setIsSubmitting(true);
     setError(null);
@@ -169,7 +175,8 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
         token,
         classId,
         scanResult.sessionId,
-        allRecords
+        allRecords,
+        reviewedFlags
       );
 
       setConfirmResult({
@@ -194,6 +201,23 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
     <>
       <Modal isOpen={isOpen} onClose={onClose} closeOnBackdrop={false} title="Đối Soát Kết Quả Nhận Diện AI">
         <div className="space-y-4">
+          {(scanResult.reviewFlags || []).map(flag => (
+            <div key={flag.id} className="p-3 bg-amber-50 border border-amber-300 rounded-xl space-y-2">
+              <p className="text-xs">Cờ nghi vấn: {flag.reasons.includes('duplicate_identity_in_photo') ? 'Một sinh viên khớp nhiều mặt trong cùng ảnh. ' : ''}{flag.reasons.includes('ambiguous_identity') ? 'Các danh tính có điểm gần nhau. ' : ''}Cần đối soát: {flag.studentIds.join(', ')}.</p>
+              {scanResult.reviewPhotos?.[flag.photoIndex] ? <>
+                <div className="relative">
+                  <img src={scanResult.reviewPhotos[flag.photoIndex]} alt={`Ảnh góc ${flag.photoIndex + 1} để duyệt nghi vấn`} className="w-full rounded-lg" />
+                  <div aria-hidden="true" className="absolute border-2 border-red-600" style={{
+                    left: `${flag.boundingBox.Left * 100}%`, top: `${flag.boundingBox.Top * 100}%`,
+                    width: `${flag.boundingBox.Width * 100}%`, height: `${flag.boundingBox.Height * 100}%` }} />
+                </div>
+                <label className="flex gap-2 text-xs"><input type="checkbox" disabled={isSubmitting}
+                  checked={reviewedFlags.includes(flag.id)} onChange={event => setReviewedFlags(previous =>
+                    event.target.checked ? [...previous, flag.id] : previous.filter(id => id !== flag.id))} />
+                  Tôi đã đối chiếu ảnh và các sinh viên liên quan cho cờ {flag.id}.</label>
+              </> : <p role="alert" className="text-xs">Không còn ảnh trong bộ nhớ để duyệt; hãy chụp lại lượt quét.</p>}
+            </div>
+          ))}
           {/* Top Session Metric Card */}
           <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
             <div className="flex items-center justify-between text-xs text-slate-500 mb-2">

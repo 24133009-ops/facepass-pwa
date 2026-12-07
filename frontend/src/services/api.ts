@@ -672,7 +672,8 @@ export const apiService = {
     token: string,
     classId: string,
     sessionId: string,
-    records: AttendanceRecord[]
+    records: AttendanceRecord[],
+    reviewedFlags: string[] = []
   ): Promise<AttendanceConfirmResult> {
     // MANDATORY RULE: Blocks confirmation if any student is still 'uncertain'
     const uncertainRemaining = records.filter((r) => r.status === 'uncertain');
@@ -735,7 +736,7 @@ export const apiService = {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`
       },
-      body: JSON.stringify({ records })
+      body: JSON.stringify({ records, reviewedFlags })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Lỗi xác nhận điểm danh');

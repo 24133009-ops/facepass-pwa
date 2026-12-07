@@ -67,7 +67,7 @@ export const AttendanceScanModal: React.FC<AttendanceScanModalProps> = ({
       const scanResult = await apiService.scanAttendance(token, classId, sessionId, keys);
 
       scanLock.current = false;
-      onScanComplete(scanResult);
+      onScanComplete({ ...scanResult, reviewPhotos: capturedPhotos.map(photo => photo.dataUrl) });
       handleClose();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Quét nhận diện lớp học thất bại');
