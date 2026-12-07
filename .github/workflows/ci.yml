@@ -21,6 +21,7 @@ jobs:
       - run: python -m ruff check backend scripts
       - run: python -m pytest --cov=backend/src --cov-report=term-missing --cov-report=xml
       - run: python scripts/check_evaluation_files.py
+      - run: python scripts/check_docs_links.py
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15

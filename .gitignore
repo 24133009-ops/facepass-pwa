@@ -1,4 +1,5 @@
 # Python
+.venv/
 /.portfolio-tools/
 /frontend/.portfolio-build/
 /frontend/test-results/

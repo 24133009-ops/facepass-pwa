@@ -4,7 +4,7 @@ Baseline `master@1d4ee62`; thực hiện tại **D:\dev\facepass-pwa**. Đườn
 
 | Phase | Đã có ở baseline | Thiếu cần bổ sung |
 | --- | --- | --- |
-| 1 CI | `.github/workflows/backend-ci.yml`: Python 3.12, unittest, dependencies pin; chưa có CI từ xa được xác minh | Workflow tổng hợp backend/frontend/infra/security, Ruff/pytest/coverage, npm scripts, action SHA, Dependabot, badge |
+| 1 CI | `.github/workflows/ci.yml`: Python 3.12, unittest, dependencies pin; chưa có CI từ xa được xác minh | Workflow tổng hợp backend/frontend/infra/security, Ruff/pytest/coverage, npm scripts, action SHA, Dependabot, badge |
 | 2 Đánh giá | `backend/tools/evaluate_attendance.py`: metric từ CSV, unit test; `docs/DEMO_EVALUATION.md`: quy trình, chưa có kết quả thật | Ngưỡng chung/env, harness ảnh + ground truth + Rekognition tùy chọn/mock, threshold sweep, điều kiện, consent form, chặn dữ liệu ảnh trong Git |
 | 3 Chống lạm dụng | Batch đa ảnh, consent receipt/thu hồi, prefix/key validation, presigned size/type, ownership, confirm digest/locks/checkpoint, crop multi-face và dedup (`common/attendance.py`, `operations.py`, `rekognition.py`) | Check mặt trùng người khác, quality đầy đủ/config, ambiguity/duplicate flags, bắt buộc duyệt flags + audit thay đổi, magic bytes; threat model/liveness roadmap |
 | 4 Vòng đời | S3 private 4 flags/SSE-S3/lifecycle 1 ngày; finally best-effort purge; logger bỏ PII; tài liệu DATA_POLICY | Deny HTTP, lifecycle configurable/results 7 ngày/multipart, TTL phiên tạm, log retention, CloudFront security headers/CSP, PRIVACY và căn cứ chính thống |

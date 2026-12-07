@@ -1,10 +1,10 @@
 # Kịch bản demo và thực nghiệm sau deploy
 
-**Chưa chạy demo AWS, chưa có số liệu nhận diện thật.** Tài liệu này chuẩn bị cách chạy và ghi bằng chứng. Test local và CSV tổng hợp không được dùng để kết luận độ chính xác trên lớp thật. Thuật toán hiện có: DetectFaces → crop +20% → SearchFacesByImage 80 → gộp cao nhất theo sinh viên → present ≥90, uncertain <90; không có liveness/chống ảnh chụp lại. [rekognition.py:106](../backend/src/common/rekognition.py#L106), [attendance.py:11](../backend/src/common/attendance.py#L11).
+**Chưa chạy demo AWS, chưa có số liệu nhận diện thật.** Tài liệu này chuẩn bị cách chạy và ghi bằng chứng. Test local và CSV tổng hợp không được dùng để kết luận độ chính xác trên lớp thật. Thuật toán hiện có: DetectFaces → crop +20% → SearchFacesByImage 80 → gộp cao nhất theo sinh viên → present ≥90, uncertain <90; không có liveness/chống ảnh chụp lại. [rekognition.py:137](../backend/src/common/rekognition.py#L137), [attendance.py:13](../backend/src/common/attendance.py#L13).
 
 ## Chuẩn bị không cần AWS
 
-Chạy từ repo bằng Python 3.12 đã cài dependency ghim. Không chạy build/check.ps1 trong sandbox. Các lệnh sau chỉ chạy test và tính số liệu offline; CSV synthetic chỉ kiểm tra công cụ. [backend-ci.yml:18](../.github/workflows/backend-ci.yml#L18), [evaluate_attendance.py:75](../backend/tools/evaluate_attendance.py#L75).
+Chạy từ repo bằng Python 3.12 đã cài dependency ghim. Không chạy build/check.ps1 trong sandbox. Các lệnh sau chỉ chạy test và tính số liệu offline; CSV synthetic chỉ kiểm tra công cụ. [ci.yml:18](../.github/workflows/ci.yml#L18), [evaluate_attendance.py:75](../backend/tools/evaluate_attendance.py#L75).
 
 ```powershell
 py -3.12 -B -m unittest discover -s backend/tests -v
@@ -15,7 +15,7 @@ npx tsc --noEmit
 
 ## Checklist demo trọn luồng
 
-Chỉ thực hiện phần này sau khi nhóm tự deploy theo [DEPLOY.md](DEPLOY.md), đã duyệt consent/dữ liệu thử và xác minh account/chi phí. Cột kết quả phải điền từ chạy thật; hiện tất cả là **(chưa xác minh)**. Tập kịch bản bám vào [test_predeploy_hardening.py:1](../backend/tests/test_predeploy_hardening.py#L1), [template.yaml:84](../backend/template.yaml#L84), [DATA_POLICY.md](DATA_POLICY.md).
+Chỉ thực hiện phần này sau khi nhóm tự deploy theo [DEPLOY.md](DEPLOY.md), đã duyệt consent/dữ liệu thử và xác minh account/chi phí. Cột kết quả phải điền từ chạy thật; hiện tất cả là **(chưa xác minh)**. Tập kịch bản bám vào [test_predeploy_hardening.py:1](../backend/tests/test_predeploy_hardening.py#L1), [template.yaml:109](../backend/template.yaml#L109), [DATA_POLICY.md](DATA_POLICY.md).
 
 | STT | Thao tác | Kết quả mong đợi |
 | --- | --- | --- |
@@ -38,11 +38,11 @@ Chỉ thực hiện phần này sau khi nhóm tự deploy theo [DEPLOY.md](DEPLO
 | 17 | PWA Android/iOS, offline, phiên bản SW mới | Cài/mở được; offline không tạo kết quả AI hay cache API/ảnh sinh trắc học. |
 | 18 | Tải lớn/gần timeout, dọn dữ liệu demo | Không chốt từ kết quả quét dở; mail thiếu thời gian còn pending; kiểm tra S3/collection/stack và Billing khi dọn. |
 
-Mã hiện giới hạn 60 khuôn mặt phát hiện tổng cộng trên 1–4 ảnh, kết quả cache 300 KB và Lambda 25 giây. Nhiều ảnh có cùng người vẫn tính từng khuôn mặt phát hiện vào giới hạn. Hãy đo lớp nhỏ trước; không quảng bá hỗ trợ lớp lớn khi chưa đo. Vượt giới hạn trả lỗi yêu cầu chia nhóm, không trả kết quả một phần. [attendance.py:11](../backend/src/common/attendance.py#L11), [template.yaml:428](../backend/template.yaml#L428).
+Mã hiện giới hạn 60 khuôn mặt phát hiện tổng cộng trên 1–4 ảnh, kết quả cache 300 KB và Lambda 25 giây. Nhiều ảnh có cùng người vẫn tính từng khuôn mặt phát hiện vào giới hạn. Hãy đo lớp nhỏ trước; không quảng bá hỗ trợ lớp lớn khi chưa đo. Vượt giới hạn trả lỗi yêu cầu chia nhóm, không trả kết quả một phần. [attendance.py:13](../backend/src/common/attendance.py#L13), [template.yaml:517](../backend/template.yaml#L517).
 
 ## Thiết kế thực nghiệm
 
-Đề xuất tối thiểu 10–20 người tự nguyện, 3 điều kiện (đủ sáng, ngược sáng, hàng xa), ít nhất 5 lượt/điều kiện cho từng cấu hình 1 ảnh và nhiều ảnh. Đây là thiết kế đề xuất, số người/lượt thực có phải ghi vào báo cáo. Dùng ảnh enrollment khác lượt chụp đánh giá; giữ số người và điều kiện tương đương khi so số góc. Ghi cả lượt lỗi, không chỉ chọn lượt đẹp. Ngưỡng 80/90 giữ cố định; nếu chỉnh ngưỡng bằng tập thử thì phải có tập đánh giá độc lập. [rekognition.py:167](../backend/src/common/rekognition.py#L167), [attendance.py:11](../backend/src/common/attendance.py#L11).
+Đề xuất tối thiểu 10–20 người tự nguyện, 3 điều kiện (đủ sáng, ngược sáng, hàng xa), ít nhất 5 lượt/điều kiện cho từng cấu hình 1 ảnh và nhiều ảnh. Đây là thiết kế đề xuất, số người/lượt thực có phải ghi vào báo cáo. Dùng ảnh enrollment khác lượt chụp đánh giá; giữ số người và điều kiện tương đương khi so số góc. Ghi cả lượt lỗi, không chỉ chọn lượt đẹp. Ngưỡng 80/90 giữ cố định; nếu chỉnh ngưỡng bằng tập thử thì phải có tập đánh giá độc lập. [rekognition.py:198](../backend/src/common/rekognition.py#L198), [attendance.py:13](../backend/src/common/attendance.py#L13).
 
 - Mỗi lượt ghi ground truth bằng quan sát thủ công độc lập; xuất dự đoán **trước** khi giảng viên sửa uncertain/sai. Đo latency từ bắt đầu upload tới nhận kết quả quét, không trộn thời gian thao tác review.
 - Dùng ID giả S001…; không ghi ảnh, email, tên thật hay token vào Git. Dữ liệu thật để ngoài repo và xử lý theo [DATA_POLICY.md](DATA_POLICY.md).

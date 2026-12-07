@@ -6,9 +6,9 @@ Thay mọi `<TEN>` bằng giá trị riêng trước khi dùng. Không ghi secre
 
 ## 0. Cổng kiểm tra trước khi phát sinh chi phí
 
-Đọc [DEPLOY_READINESS.md](DEPLOY_READINESS.md). Import Optional đã sửa và cold-import/test local Python 3.12.10 đã chạy; **trước phát hành phải có CI Linux xanh trên commit cuối và build package Linux tương thích Lambda**. CI từ xa và Lambda thật vẫn chưa xác minh. [rekognition.py:15](../backend/src/common/rekognition.py#L15), [test_handlers_import.py:1](../backend/tests/test_handlers_import.py#L1), [backend-ci.yml:18](../.github/workflows/backend-ci.yml#L18).
+Đọc [DEPLOY_READINESS.md](DEPLOY_READINESS.md). Import Optional đã sửa và cold-import/test local Python 3.12.10 đã chạy; **trước phát hành phải có CI Linux xanh trên commit cuối và build package Linux tương thích Lambda**. CI từ xa và Lambda thật vẫn chưa xác minh. [rekognition.py:15](../backend/src/common/rekognition.py#L15), [test_handlers_import.py:1](../backend/tests/test_handlers_import.py#L1), [ci.yml:18](../.github/workflows/ci.yml#L18).
 
-Batch đa ảnh đã được nối frontend/backend; nhóm cần xác nhận chính sách consent/lưu giữ và chạy smoke test 2–3 mẫu, 1–4 góc trên AWS. Chuẩn bị cách đối soát thao tác bị ngắt và mail chưa rõ kết quả. [FaceEnrollmentModal.tsx:77](../frontend/src/components/enrollment/FaceEnrollmentModal.tsx#L77), [attendance.py:11](../backend/src/common/attendance.py#L11), [DATA_POLICY.md](DATA_POLICY.md).
+Batch đa ảnh đã được nối frontend/backend; nhóm cần xác nhận chính sách consent/lưu giữ và chạy smoke test 2–3 mẫu, 1–4 góc trên AWS. Chuẩn bị cách đối soát thao tác bị ngắt và mail chưa rõ kết quả. [FaceEnrollmentModal.tsx:77](../frontend/src/components/enrollment/FaceEnrollmentModal.tsx#L77), [attendance.py:13](../backend/src/common/attendance.py#L13), [DATA_POLICY.md](DATA_POLICY.md).
 
 Kiểm tra repo sạch và đúng bản đã duyệt; không tự switch khi đang có thay đổi:
 
@@ -18,7 +18,7 @@ git status --short
 git log --oneline -3
 ```
 
-Chuẩn bị AWS CLI, SAM CLI, Node/npm và Docker Desktop. Docker phải chạy để build dependency Python/Pillow cho Linux x86_64. Phiên bản và khả năng chạy trên máy deploy **(chưa xác minh)**. Nguồn: [template.yaml:26](../backend/template.yaml#L26), [backend/src/requirements.txt:1](../backend/src/requirements.txt#L1), [README.md:110](../README.md#L110). Không dùng việc check.ps1 chạy Python 3.14 để suy ra runtime 3.12 đã được kiểm thử: [scripts/check.ps1:27](../scripts/check.ps1#L27).
+Chuẩn bị AWS CLI, SAM CLI, Node/npm và Docker Desktop. Docker phải chạy để build dependency Python/Pillow cho Linux x86_64. Phiên bản và khả năng chạy trên máy deploy **(chưa xác minh)**. Nguồn: [template.yaml:50](../backend/template.yaml#L50), [backend/src/requirements.txt:1](../backend/src/requirements.txt#L1), [deployment](DEPLOYMENT.md). Không dùng việc check.ps1 chạy Python 3.14 để suy ra runtime 3.12 đã được kiểm thử: [scripts/check.ps1:27](../scripts/check.ps1#L27).
 
 ## 1. Đăng nhập AWS và khóa đúng tài khoản/vùng
 
@@ -57,11 +57,11 @@ if ($identity.Account -ne '<AWS_ACCOUNT_ID>') { throw 'Sai tài khoản AWS; d�
 if ($identity.Arn -like '*:root') { throw 'Không deploy bằng root.' }
 ```
 
-Không paste `$identity` nguyên vẹn vào repo. Kiểm tra Console đúng account và Singapore. Lệnh/xác thực thực tế **(chưa xác minh)**. Các client backend dùng AWS_REGION, frontend cần cấu hình vùng Cognito riêng: [enrollment_handler.py:23](../backend/src/handlers/enrollment_handler.py#L23), [api.ts:17](../frontend/src/services/api.ts#L17).
+Không paste `$identity` nguyên vẹn vào repo. Kiểm tra Console đúng account và Singapore. Lệnh/xác thực thực tế **(chưa xác minh)**. Các client backend dùng AWS_REGION, frontend cần cấu hình vùng Cognito riêng: [enrollment_handler.py:24](../backend/src/handlers/enrollment_handler.py#L24), [api.ts:17](../frontend/src/services/api.ts#L17).
 
 ## 2. Cảnh báo ngân sách trước khi tạo stack
 
-Trong Billing/Budgets Console, xác nhận quyền truy cập, email `<BUDGET_ALERT_EMAIL>` và mức chi `<BUDGET_LIMIT_USD>`; có thể tạo cảnh báo bảo vệ tài khoản trước đợt triển khai. Budget do template tạo chỉ xuất hiện trong lúc deploy; mặc định 5 USD/tháng, cảnh báo ACTUAL >80%, không tự dừng dịch vụ, không có bộ lọc riêng stack. Nguồn: [template.yaml:14](../backend/template.yaml#L14), [dòng 506](../backend/template.yaml#L506).
+Trong Billing/Budgets Console, xác nhận quyền truy cập, email `<BUDGET_ALERT_EMAIL>` và mức chi `<BUDGET_LIMIT_USD>`; có thể tạo cảnh báo bảo vệ tài khoản trước đợt triển khai. Budget do template tạo chỉ xuất hiện trong lúc deploy; mặc định 5 USD/tháng, cảnh báo ACTUAL >80%, không tự dừng dịch vụ, không có bộ lọc riêng stack. Nguồn: [template.yaml:14](../backend/template.yaml#L14), [dòng 506](../backend/template.yaml#L595).
 
 Không khẳng định các thao tác trong free tier hoặc “chỉ tốn 5 USD”. Giá hiện hành, credits, quota và thời điểm email ngân sách đến **(chưa xác minh)**. Nếu bị từ chối quyền budget, dừng để quản trị account kiểm tra quyền Billing/Budgets/SCP; không bỏ budget hoặc sửa template để đi tiếp trong nhiệm vụ này.
 
@@ -74,7 +74,7 @@ $BUDGET_EMAIL = '<BUDGET_ALERT_EMAIL>'
 $BUDGET_USD = '<BUDGET_LIMIT_USD>'
 ```
 
-Kiểm tra trong Console các tên cùng Stage đã tồn tại hay chưa, nhất là bucket có AccountId nhưng không có region. Không dùng tài nguyên còn lại của lab làm mặc định. [template.yaml:122](../backend/template.yaml#L122), [dòng 185](../backend/template.yaml#L185), [dòng 215](../backend/template.yaml#L215).
+Kiểm tra trong Console các tên cùng Stage đã tồn tại hay chưa, nhất là bucket có AccountId nhưng không có region. Không dùng tài nguyên còn lại của lab làm mặc định. [template.yaml:147](../backend/template.yaml#L147), [dòng 185](../backend/template.yaml#L213), [dòng 215](../backend/template.yaml#L271).
 
 ## 3. Chuẩn bị Gmail và hai SSM SecureString
 
@@ -87,7 +87,7 @@ Tạo bằng **Systems Manager → Parameter Store Console tại ap-southeast-1*
 | /facepass/gmail/username | SecureString | `<GMAIL_USERNAME>` |
 | /facepass/gmail/app_password | SecureString | `<GMAIL_APP_PASSWORD>` |
 
-Kiểm tra KMS key và quyền decrypt bằng chính sách đã được quản trị duyệt. Tên tham số được template truyền cho Lambda; runtime đọc WithDecryption và cache trong container. Nguồn: [template.yaml:37](../backend/template.yaml#L37), [dòng 451](../backend/template.yaml#L451), [mailer.py:46](../backend/src/common/mailer.py#L46). Template không tạo hai tham số này.
+Kiểm tra KMS key và quyền decrypt bằng chính sách đã được quản trị duyệt. Tên tham số được template truyền cho Lambda; runtime đọc WithDecryption và cache trong container. Nguồn: [template.yaml:61](../backend/template.yaml#L61), [dòng 451](../backend/template.yaml#L540), [mailer.py:46](../backend/src/common/mailer.py#L46). Template không tạo hai tham số này.
 
 Chỉ đọc metadata, không tải secret để “chụp bằng chứng”:
 
@@ -127,9 +127,9 @@ sam deploy --guided --config-env personal --stack-name "$STACK_NAME" --region ap
 if ($LASTEXITCODE -ne 0) { throw 'Deploy chưa thành công; đọc CloudFormation events trước khi tiếp tục.' }
 ```
 
-Trong guided: rà lại Singapore/Stage/email/budget, cho xem changeset, cho tạo IAM role khi đã được phép, giữ rollback bật. Không lưu credentials vào samconfig. Kiểm tra changeset trước xác nhận; master không cần LabRole. Nguồn: [template.yaml:311](../backend/template.yaml#L311), [dòng 429](../backend/template.yaml#L429).
+Trong guided: rà lại Singapore/Stage/email/budget, cho xem changeset, cho tạo IAM role khi đã được phép, giữ rollback bật. Không lưu credentials vào samconfig. Kiểm tra changeset trước xác nhận; master không cần LabRole. Nguồn: [template.yaml:398](../backend/template.yaml#L398), [dòng 429](../backend/template.yaml#L518).
 
-Nếu SAM cảnh báo authorization ở event, đối chiếu DefaultAuthorizer cấp HttpApi tại [template.yaml:106](../backend/template.yaml#L106); cảnh báo tĩnh không chứng minh API đã mở hoặc đã khóa. Không nghiệm thu bảo mật trước smoke test 14 route ở bước 8.
+Nếu SAM cảnh báo authorization ở event, đối chiếu DefaultAuthorizer cấp HttpApi tại [template.yaml:131](../backend/template.yaml#L131); cảnh báo tĩnh không chứng minh API đã mở hoặc đã khóa. Không nghiệm thu bảo mật trước smoke test 14 route ở bước 8.
 
 Lấy outputs vào biến của phiên PowerShell; không commit output:
 
@@ -146,11 +146,11 @@ $CLOUDFRONT_DOMAIN = ($outputs | Where-Object OutputKey -eq 'CloudFrontDomain').
 $PHOTO_BUCKET = ($outputs | Where-Object OutputKey -eq 'PhotoBucketName').OutputValue
 ```
 
-Đối chiếu đủ bảy output, đúng stack/account trước dùng; không tự đoán tên bucket/client ID. Các output được định nghĩa tại [template.yaml:526](../backend/template.yaml#L526).
+Đối chiếu đủ bảy output, đúng stack/account trước dùng; không tự đoán tên bucket/client ID. Các output được định nghĩa tại [template.yaml:636](../backend/template.yaml#L636).
 
 ## 6. Build và đưa frontend lên S3/CloudFront
 
-Không thêm API origin/behavior và không sửa giao diện. CloudFront hiện chỉ phục vụ S3; dùng **ApiUrl trực tiếp** làm VITE_API_URL. Nguồn: [template.yaml:243](../backend/template.yaml#L243), [api.ts:15](../frontend/src/services/api.ts#L15).
+Không thêm API origin/behavior và không sửa giao diện. CloudFront hiện chỉ phục vụ S3; dùng **ApiUrl trực tiếp** làm VITE_API_URL. Nguồn: [template.yaml:299](../backend/template.yaml#L299), [api.ts:15](../frontend/src/services/api.ts#L15).
 
 ```powershell
 if ([string]::IsNullOrWhiteSpace($API_URL)) { throw 'Thiếu ApiUrl.' }
@@ -169,7 +169,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Build thất bại; không upload dist cũ.' }
 Get-ChildItem -LiteralPath .\dist -File
 ```
 
-`build` chạy `tsc && vite build` theo [frontend/package.json:8](../frontend/package.json#L8). Các giá trị VITE được đọc từ [api.ts:14](../frontend/src/services/api.ts#L14); không có client ID sẽ đi vào auth fallback không có route. Không nhầm UserPoolId với UserPoolClientId. Kết quả build/env thực tế **(chưa xác minh)**.
+`build` chạy `tsc && vite build` theo [frontend/package.json:12](../frontend/package.json#L12). Các giá trị VITE được đọc từ [api.ts:14](../frontend/src/services/api.ts#L14); không có client ID sẽ đi vào auth fallback không có route. Không nhầm UserPoolId với UserPoolClientId. Kết quả build/env thực tế **(chưa xác minh)**.
 
 Chỉ sync vào bucket frontend thuộc đợt deploy; `--delete` xóa object đích không còn trong dist. Kiểm tra output bucket trước khi chạy:
 
@@ -187,7 +187,7 @@ aws s3 cp .\dist\manifest.webmanifest "s3://$FRONTEND_BUCKET/manifest.webmanifes
 aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "/*" --profile "$env:AWS_PROFILE"
 ```
 
-Dừng nếu bất kỳ upload/invalidation nào báo lỗi. Nguồn quy trình upload/MIME dự kiến: [README.md:239](../README.md#L239); cấu hình PWA thật: [frontend/vite.config.ts:9](../frontend/vite.config.ts#L9). Kiểm tra distribution triển khai xong, không chỉ chờ lệnh invalidation trả request ID:
+Dừng nếu bất kỳ upload/invalidation nào báo lỗi. Nguồn quy trình upload/MIME dự kiến: [deployment](DEPLOYMENT.md); cấu hình PWA thật: [frontend/vite.config.ts:9](../frontend/vite.config.ts#L9). Kiểm tra distribution triển khai xong, không chỉ chờ lệnh invalidation trả request ID:
 
 ```powershell
 aws cloudfront wait distribution-deployed --id "$DISTRIBUTION_ID" --profile "$env:AWS_PROFILE"
@@ -196,21 +196,21 @@ curl.exe --head "https://$CLOUDFRONT_DOMAIN/sw.js"
 curl.exe --head "https://$CLOUDFRONT_DOMAIN/manifest.webmanifest"
 ```
 
-Mong đợi đúng loại nội dung: HTML, JavaScript, manifest JSON; một response 200 nhưng text/html cho sw/manifest có thể là SPA fallback vì file thiếu. Không lấy HTTP 200 đơn lẻ làm bằng chứng PWA đã chạy. Nguồn fallback: [template.yaml:259](../backend/template.yaml#L259). MIME, HTTPS và cài PWA thực tế **(chưa xác minh)**.
+Mong đợi đúng loại nội dung: HTML, JavaScript, manifest JSON; một response 200 nhưng text/html cho sw/manifest có thể là SPA fallback vì file thiếu. Không lấy HTTP 200 đơn lẻ làm bằng chứng PWA đã chạy. Nguồn fallback: [template.yaml:316](../backend/template.yaml#L316). MIME, HTTPS và cài PWA thực tế **(chưa xác minh)**.
 
 ## 7. Tạo giảng viên Cognito
 
-Trong Cognito Console, region Singapore, chọn **UserPoolId từ output**, không đoán theo tên README. Tên pool thật trong template là `facepass-teachers-<STAGE>`, không phải facepass-pwa-users-prod. Nguồn: [template.yaml:50](../backend/template.yaml#L50).
+Trong Cognito Console, region Singapore, chọn **UserPoolId từ output**, không đoán theo tên README. Tên pool thật trong template là `facepass-teachers-<STAGE>`, không phải facepass-pwa-users-prod. Nguồn: [template.yaml:75](../backend/template.yaml#L75).
 
-Tạo user email `<TEACHER_EMAIL>`; chỉ đánh verified khi đã kiểm chứng quyền sử dụng email. Chọn mật khẩu tạm `<TEMPORARY_PASSWORD>` và gửi riêng cho người dùng; không ghi trong repo/terminal history. Template chặn tự sign-up, policy tối thiểu 8 ký tự, hoa/thường/số; không bắt buộc symbol. [template.yaml:55](../backend/template.yaml#L55).
+Tạo user email `<TEACHER_EMAIL>`; chỉ đánh verified khi đã kiểm chứng quyền sử dụng email. Chọn mật khẩu tạm `<TEMPORARY_PASSWORD>` và gửi riêng cho người dùng; không ghi trong repo/terminal history. Template chặn tự sign-up, policy tối thiểu 8 ký tự, hoa/thường/số; không bắt buộc symbol. [template.yaml:80](../backend/template.yaml#L80).
 
-Đăng nhập qua PWA HTTPS để hoàn tất NEW_PASSWORD_REQUIRED. Không đặt permanent password bằng CLI chỉ để né kiểm thử luồng đổi mật khẩu. Client gửi USER_PASSWORD_AUTH và RespondToAuthChallenge trực tiếp tới Cognito: [api.ts:75](../frontend/src/services/api.ts#L75), [dòng 156](../frontend/src/services/api.ts#L156). User/challenge/token thực tế **(chưa xác minh)**.
+Đăng nhập qua PWA HTTPS để hoàn tất NEW_PASSWORD_REQUIRED. Không đặt permanent password bằng CLI chỉ để né kiểm thử luồng đổi mật khẩu. Client gửi USER_PASSWORD_AUTH và RespondToAuthChallenge trực tiếp tới Cognito: [api.ts:83](../frontend/src/services/api.ts#L83), [dòng 156](../frontend/src/services/api.ts#L164). User/challenge/token thực tế **(chưa xác minh)**.
 
 ## 8. Checklist sau deploy
 
 ### 8.1 Kiểm tra 14 route không token
 
-Các path/method bên dưới đến từ [template.yaml:321](../backend/template.yaml#L321), dòng 359, 405, 465. Chạy từng dòng; **mọi dòng phải trả 401** trước khi công nhận authorizer hoạt động. Nếu khác, dừng demo, kiểm tra route thực tế/stack; không cố thử bằng dữ liệu thật.
+Các path/method bên dưới đến từ [template.yaml:408](../backend/template.yaml#L408), dòng 359, 405, 465. Chạy từng dòng; **mọi dòng phải trả 401** trước khi công nhận authorizer hoạt động. Nếu khác, dừng demo, kiểm tra route thực tế/stack; không cố thử bằng dữ liệu thật.
 
 ```powershell
 curl.exe -s -o NUL -w "%{http_code}\n" -X GET "$API_URL/api/classes"
@@ -233,17 +233,17 @@ curl.exe -s -o NUL -w "%{http_code}\n" -X GET "$API_URL/api/classes/probe/attend
 
 | Kiểm tra theo thứ tự | Kết quả cần ghi nhận, không giả định đã pass | Nguồn |
 | --- | --- | --- |
-| Cognito | Đổi mật khẩu lần đầu; đăng nhập; reload phải yêu cầu đăng nhập lại vì token memory. Không lưu token trong bằng chứng. | [api.ts:98](../frontend/src/services/api.ts#L98), [AuthContext.tsx:24](../frontend/src/context/AuthContext.tsx#L24). |
-| Network từ PWA | API request đi đến ApiUrl + /api, không phải CloudFront trả HTML; Origin đúng domain CloudFront; không còn MOCK. | [api.ts:14](../frontend/src/services/api.ts#L14), [template.yaml:91](../backend/template.yaml#L91). |
+| Cognito | Đổi mật khẩu lần đầu; đăng nhập; reload phải yêu cầu đăng nhập lại vì token memory. Không lưu token trong bằng chứng. | [api.ts:106](../frontend/src/services/api.ts#L106), [AuthContext.tsx:24](../frontend/src/context/AuthContext.tsx#L24). |
+| Network từ PWA | API request đi đến ApiUrl + /api, không phải CloudFront trả HTML; Origin đúng domain CloudFront; không còn MOCK. | [api.ts:14](../frontend/src/services/api.ts#L14), [template.yaml:116](../backend/template.yaml#L116). |
 | Tạo lớp/thêm SV | Record lớp và collection được tạo; sinh viên nằm đúng lớp; chỉ dùng người tham gia có consent. | [classes_handler.py:47](../backend/src/handlers/classes_handler.py#L47), [students_handler.py:69](../backend/src/handlers/students_handler.py#L69). |
-| Đăng ký | Kiểm tra từng ảnh trong 2–3 mẫu được index; consent receipt/version; rollback khi ảnh sau lỗi; object S3 được dọn; retry cùng operation không nhân vector. | [FaceEnrollmentModal.tsx:77](../frontend/src/components/enrollment/FaceEnrollmentModal.tsx#L77), [enrollment_handler.py:29](../backend/src/handlers/enrollment_handler.py#L29). |
-| Điểm danh | Xử lý 1–4 ảnh/gộp điểm cao nhất; dùng sessionId trả từ scan để confirm. Lỗi dịch vụ/ảnh không mặt không kết luận tất cả vắng; không có mẫu phải review. | [AttendanceScanModal.tsx:58](../frontend/src/components/attendance/AttendanceScanModal.tsx#L58), [attendance.py:11](../backend/src/common/attendance.py#L11). |
-| Mail | Kiểm tra sent/failed/pending/delivery_unknown, Inbox/Spam và retry riêng. Confirm đồng thời không reset checkpoint; sent chỉ là SMTP accept, chưa chứng minh Inbox/exactly-once. | [mailer.py:100](../backend/src/common/mailer.py#L100), [attendance.py:92](../backend/src/common/attendance.py#L92), [attendance_handler.py:45](../backend/src/handlers/attendance_handler.py#L45). |
+| Đăng ký | Kiểm tra từng ảnh trong 2–3 mẫu được index; consent receipt/version; rollback khi ảnh sau lỗi; object S3 được dọn; retry cùng operation không nhân vector. | [FaceEnrollmentModal.tsx:77](../frontend/src/components/enrollment/FaceEnrollmentModal.tsx#L77), [enrollment_handler.py:30](../backend/src/handlers/enrollment_handler.py#L30). |
+| Điểm danh | Xử lý 1–4 ảnh/gộp điểm cao nhất; dùng sessionId trả từ scan để confirm. Lỗi dịch vụ/ảnh không mặt không kết luận tất cả vắng; không có mẫu phải review. | [AttendanceScanModal.tsx:58](../frontend/src/components/attendance/AttendanceScanModal.tsx#L58), [attendance.py:13](../backend/src/common/attendance.py#L13). |
+| Mail | Kiểm tra sent/failed/pending/delivery_unknown, Inbox/Spam và retry riêng. Confirm đồng thời không reset checkpoint; sent chỉ là SMTP accept, chưa chứng minh Inbox/exactly-once. | [mailer.py:100](../backend/src/common/mailer.py#L100), [attendance.py:112](../backend/src/common/attendance.py#L112), [attendance_handler.py:45](../backend/src/handlers/attendance_handler.py#L45). |
 | Phân quyền | Giảng viên thứ hai truy cập lớp của người thứ nhất phải bị từ chối 403. | [auth.py:25](../backend/src/common/auth.py#L25). |
 | Xóa hồ sơ | DeleteFaces và xóa Students; không hứa xóa toàn bộ lịch sử điểm danh. | [students_handler.py:83](../backend/src/handlers/students_handler.py#L83). |
 | CSV | Kiểm tra BOM/tiếng Việt, escape và formula injection cả frontend/backend. | [csvHelper.ts:16](../frontend/src/utils/csvHelper.ts#L16), [attendance_handler.py:45](../backend/src/handlers/attendance_handler.py#L45). |
 | PWA | Cài ứng dụng, mở HTTPS, kiểm tra service worker; offline chỉ có tài nguyên tĩnh, không lấy API/ảnh từ Workbox cache. | [vite.config.ts:43](../frontend/vite.config.ts#L43). |
-| Tài nguyên/chi phí | Kiểm tra ảnh attendance được lifecycle dọn; theo dõi budget, timeout và hóa đơn. | [template.yaml:195](../backend/template.yaml#L195), [dòng 506](../backend/template.yaml#L506). |
+| Tài nguyên/chi phí | Kiểm tra ảnh attendance được lifecycle dọn; theo dõi budget, timeout và hóa đơn. | [template.yaml:223](../backend/template.yaml#L223), [dòng 506](../backend/template.yaml#L595). |
 
 Toàn bộ các kiểm tra trên: **(chưa xác minh)**. Ghi biên bản riêng ngày chạy, người kiểm thử và kết quả đã che thông tin nhạy cảm.
 
@@ -251,19 +251,19 @@ Toàn bộ các kiểm tra trên: **(chưa xác minh)**. Ghi biên bản riêng 
 
 | Hiện tượng | Hướng chẩn đoán / xử lý tiếp | Nguồn |
 | --- | --- | --- |
-| Lambda lỗi khởi tạo/import | Optional đã sửa; kiểm tra deployed artifact đúng commit, Python 3.12 và wheel Linux x86_64, không dùng package Windows. | [rekognition.py:15](../backend/src/common/rekognition.py#L15), [template.yaml:26](../backend/template.yaml#L26). |
-| Pillow/import binary lỗi | Xem build container x86_64/Python 3.12 và requirements cả src/layer; không upload artifact Windows cũ. | [template.yaml:26](../backend/template.yaml#L26), [dòng 289](../backend/template.yaml#L289), [backend/src/requirements.txt:2](../backend/src/requirements.txt#L2). |
-| /api trả HTML hoặc POST lỗi qua CloudFront | Kiểm tra VITE_API_URL khi build; distribution không có API origin. Build lại bằng ApiUrl trực tiếp sau khi xác nhận cấu hình. | [template.yaml:243](../backend/template.yaml#L243), [api.ts:15](../frontend/src/services/api.ts#L15). |
-| Đăng nhập gọi /auth/login rồi 404 | Thiếu client ID; không có route auth backend trong template. Kiểm tra biến build. | [api.ts:112](../frontend/src/services/api.ts#L112), [template.yaml:321](../backend/template.yaml#L321). |
-| 401 / 403 | 401: kiểm tra token, issuer, audience/vùng; 403: kiểm tra ownership và prefix. Không giả định token luôn sống đúng 60 phút. | [template.yaml:106](../backend/template.yaml#L106), [auth.py:25](../backend/src/common/auth.py#L25), [enrollment_handler.py:89](../backend/src/handlers/enrollment_handler.py#L89). |
-| CORS/upload 403 | So domain CloudFront, region, URL POST còn trong 300s, JPEG và giới hạn 1.000–5.242.880 bytes; fields FormData đứng trước file. | [template.yaml:200](../backend/template.yaml#L200), [enrollment_handler.py:64](../backend/src/handlers/enrollment_handler.py#L64), [api.ts:428](../frontend/src/services/api.ts#L428). |
-| AccessDenied / ResourceNotFound | Xem IAM đúng function và collection được tạo ở đúng region/account; không chuyển LabRole từ sandbox. | [template.yaml:311](../backend/template.yaml#L311), [dòng 394](../backend/template.yaml#L394), [classes_handler.py:66](../backend/src/handlers/classes_handler.py#L66). |
-| Budget không tạo được | Kiểm tra account Billing access/IAM/SCP bằng CloudFormation events; không suy ra chỉ một thao tác Console chắc chắn giải quyết. | [template.yaml:506](../backend/template.yaml#L506); quyền thực tế `(chưa xác minh)`. |
+| Lambda lỗi khởi tạo/import | Optional đã sửa; kiểm tra deployed artifact đúng commit, Python 3.12 và wheel Linux x86_64, không dùng package Windows. | [rekognition.py:15](../backend/src/common/rekognition.py#L15), [template.yaml:50](../backend/template.yaml#L50). |
+| Pillow/import binary lỗi | Xem build container x86_64/Python 3.12 và requirements cả src/layer; không upload artifact Windows cũ. | [template.yaml:50](../backend/template.yaml#L50), [dòng 289](../backend/template.yaml#L376), [backend/src/requirements.txt:2](../backend/src/requirements.txt#L2). |
+| /api trả HTML hoặc POST lỗi qua CloudFront | Kiểm tra VITE_API_URL khi build; distribution không có API origin. Build lại bằng ApiUrl trực tiếp sau khi xác nhận cấu hình. | [template.yaml:299](../backend/template.yaml#L299), [api.ts:15](../frontend/src/services/api.ts#L15). |
+| Đăng nhập gọi /auth/login rồi 404 | Thiếu client ID; không có route auth backend trong template. Kiểm tra biến build. | [api.ts:120](../frontend/src/services/api.ts#L120), [template.yaml:408](../backend/template.yaml#L408). |
+| 401 / 403 | 401: kiểm tra token, issuer, audience/vùng; 403: kiểm tra ownership và prefix. Không giả định token luôn sống đúng 60 phút. | [template.yaml:131](../backend/template.yaml#L131), [auth.py:25](../backend/src/common/auth.py#L25), [enrollment_handler.py:90](../backend/src/handlers/enrollment_handler.py#L90). |
+| CORS/upload 403 | So domain CloudFront, region, URL POST còn trong 300s, JPEG và giới hạn 1.000–5.242.880 bytes; fields FormData đứng trước file. | [template.yaml:241](../backend/template.yaml#L241), [enrollment_handler.py:65](../backend/src/handlers/enrollment_handler.py#L65), [api.ts:436](../frontend/src/services/api.ts#L436). |
+| AccessDenied / ResourceNotFound | Xem IAM đúng function và collection được tạo ở đúng region/account; không chuyển LabRole từ sandbox. | [template.yaml:398](../backend/template.yaml#L398), [dòng 394](../backend/template.yaml#L481), [classes_handler.py:66](../backend/src/handlers/classes_handler.py#L66). |
+| Budget không tạo được | Kiểm tra account Billing access/IAM/SCP bằng CloudFormation events; không suy ra chỉ một thao tác Console chắc chắn giải quyết. | [template.yaml:595](../backend/template.yaml#L595); quyền thực tế `(chưa xác minh)`. |
 | SSM/SMTP lỗi | Metadata đúng chưa chứng minh secret đúng; kiểm tra tham số, decrypt, App Password và kết nối STARTTLS. Credential đã cache có thể không đổi ở container đang ấm. | [mailer.py:42](../backend/src/common/mailer.py#L42), [dòng 61](../backend/src/common/mailer.py#L61), [dòng 75](../backend/src/common/mailer.py#L75). |
-| Scan ra absent hàng loạt | Kiểm tra init/role/collection; search_face_in_collection đang bắt lỗi rồi trả None, nên lỗi dịch vụ có thể bị hiểu như không match. Không gửi email trước duyệt thủ công. | [rekognition.py:168](../backend/src/common/rekognition.py#L168), [dòng 184](../backend/src/common/rekognition.py#L184), [attendance_handler.py:163](../backend/src/handlers/attendance_handler.py#L163). |
-| 429 / timeout / mail processing | Kiểm tra throttle 10/20, giới hạn 25s, số crop và SMTP tuần tự; retry kiểm tra khóa 120s, không bấm xác nhận liên tục. | [template.yaml:88](../backend/template.yaml#L88), [dòng 427](../backend/template.yaml#L427), [dynamodb.py:174](../backend/src/common/dynamodb.py#L174). |
-| Dashboard/lịch sử báo lỗi | getClassSessions đã throw khi HTTP lỗi; kiểm tra Network/API/logs và thử lại, không coi lỗi là dữ liệu rỗng thật. | [api.ts:792](../frontend/src/services/api.ts#L792). |
-| BucketAlreadyExists / trùng tài nguyên | Kiểm tra AccountId/Stage/region và stack cũ; không xóa tài nguyên chưa xác minh chủ sở hữu. | [template.yaml:185](../backend/template.yaml#L185), [dòng 215](../backend/template.yaml#L215). |
+| Scan ra absent hàng loạt | Kiểm tra init/role/collection; search_face_in_collection đang bắt lỗi rồi trả None, nên lỗi dịch vụ có thể bị hiểu như không match. Không gửi email trước duyệt thủ công. | [rekognition.py:199](../backend/src/common/rekognition.py#L199), [dòng 184](../backend/src/common/rekognition.py#L223), [attendance_handler.py:163](../backend/src/handlers/attendance_handler.py#L163). |
+| 429 / timeout / mail processing | Kiểm tra throttle 10/20, giới hạn 25s, số crop và SMTP tuần tự; retry kiểm tra khóa 120s, không bấm xác nhận liên tục. | [template.yaml:113](../backend/template.yaml#L113), [dòng 427](../backend/template.yaml#L516), [dynamodb.py:176](../backend/src/common/dynamodb.py#L176). |
+| Dashboard/lịch sử báo lỗi | getClassSessions đã throw khi HTTP lỗi; kiểm tra Network/API/logs và thử lại, không coi lỗi là dữ liệu rỗng thật. | [api.ts:801](../frontend/src/services/api.ts#L801). |
+| BucketAlreadyExists / trùng tài nguyên | Kiểm tra AccountId/Stage/region và stack cũ; không xóa tài nguyên chưa xác minh chủ sở hữu. | [template.yaml:213](../backend/template.yaml#L213), [dòng 215](../backend/template.yaml#L271). |
 | Preflight lỗi region trong khi profile đúng | Kiểm tra cách ghép profileArg; đối chiếu lệnh region bước 1. Cần sửa script riêng nếu xác nhận lỗi. | [preflight.ps1:170](../scripts/preflight.ps1#L170). |
 
 Lệnh xem logs cho người vận hành, không đính kèm secret/PII; logger dự án có event/type/awsErrorCode/awsOperation/origin/requestId tại [log_utils.py:24](../backend/src/common/log_utils.py#L24):
@@ -280,7 +280,7 @@ Mỗi lệnh --tail là một phiên riêng, dừng phiên đó trước khi ch�
 
 ## 10. Dọn dẹp có chủ đích
 
-**Xóa dữ liệu không hoàn tác:** chỉ thực hiện khi nhóm chốt hết nhu cầu demo, xác nhận đúng account/profile/stack và giữ bản báo cáo đã được phép. Không chạy các lệnh này như bước kiểm tra thông thường. Căn cứ phạm vi: [template.yaml:182](../backend/template.yaml#L182), [dòng 212](../backend/template.yaml#L212), [classes_handler.py:43](../backend/src/handlers/classes_handler.py#L43).
+**Xóa dữ liệu không hoàn tác:** chỉ thực hiện khi nhóm chốt hết nhu cầu demo, xác nhận đúng account/profile/stack và giữ bản báo cáo đã được phép. Không chạy các lệnh này như bước kiểm tra thông thường. Căn cứ phạm vi: [template.yaml:210](../backend/template.yaml#L210), [dòng 212](../backend/template.yaml#L268), [classes_handler.py:43](../backend/src/handlers/classes_handler.py#L43).
 
 ### 10.1 Ghi inventory trước khi mất bảng lớp/output
 
@@ -307,7 +307,7 @@ aws s3 rm "s3://$FRONTEND_BUCKET/" --recursive --region ap-southeast-1 --profile
 aws s3 rm "s3://$PHOTO_BUCKET/" --recursive --region ap-southeast-1 --profile "$env:AWS_PROFILE"
 ```
 
-Nếu từng bật versioning, lệnh rm không đủ để bảo đảm sạch mọi version/delete marker: dùng S3 Console Empty cho đúng bucket và xác nhận mọi phiên bản đã hết trước xóa stack. Trạng thái/versioning thật **(chưa xác minh)**; template không khai báo versioning hoặc tự empty bucket. [template.yaml:182](../backend/template.yaml#L182), [dòng 212](../backend/template.yaml#L212).
+Nếu từng bật versioning, lệnh rm không đủ để bảo đảm sạch mọi version/delete marker: dùng S3 Console Empty cho đúng bucket và xác nhận mọi phiên bản đã hết trước xóa stack. Trạng thái/versioning thật **(chưa xác minh)**; template không khai báo versioning hoặc tự empty bucket. [template.yaml:210](../backend/template.yaml#L210), [dòng 212](../backend/template.yaml#L268).
 
 ### 10.3 Xóa stack
 
@@ -321,14 +321,14 @@ Giữ xác nhận tương tác, không mặc định --no-prompts. Kết quả m
 
 ### 10.4 Tài nguyên ngoài stack hoặc được giữ lại
 
-Chỉ xóa hai tham số nếu không còn Stage/app nào dùng chung; thu hồi Gmail App Password sau đó. Tên không chứa Stage: [template.yaml:37](../backend/template.yaml#L37).
+Chỉ xóa hai tham số nếu không còn Stage/app nào dùng chung; thu hồi Gmail App Password sau đó. Tên không chứa Stage: [template.yaml:61](../backend/template.yaml#L61).
 
 ```powershell
 aws ssm delete-parameter --name '/facepass/gmail/username' --region ap-southeast-1 --profile "$env:AWS_PROFILE"
 aws ssm delete-parameter --name '/facepass/gmail/app_password' --region ap-southeast-1 --profile "$env:AWS_PROFILE"
 ```
 
-Xem log groups còn sót và chỉ xóa đúng log của Stage demo khi không còn cần bảo vệ/chẩn đoán. FunctionName được khai báo tại [template.yaml:306](../backend/template.yaml#L306), dòng 344, 382, 422:
+Xem log groups còn sót và chỉ xóa đúng log của Stage demo khi không còn cần bảo vệ/chẩn đoán. FunctionName được khai báo tại [template.yaml:393](../backend/template.yaml#L393), dòng 344, 382, 422:
 
 ```powershell
 aws logs describe-log-groups --log-group-name-prefix '/aws/lambda/facepass-' --region ap-southeast-1 --profile "$env:AWS_PROFILE"
