@@ -6,7 +6,7 @@
 
 README là tài liệu chính của dự án, gộp hướng dẫn kiến trúc, vận hành, đánh giá và quyền riêng tư. `docs/` chỉ giữ screenshot và dữ liệu mẫu. **Kiểm thử local không xác nhận bản trên AWS đã deploy thành công hoặc nhận diện chính xác trên lớp thật.**
 
-[Tính năng](#features) · [Kiến trúc](#architecture) · [Chạy local](#local) · [Kiểm thử](#testing) · [Ảnh ứng dụng](#screenshots) · [Deploy](#deployment) · [Đánh giá](#evaluation) · [Quyền riêng tư](#privacy) · [Giới hạn](#risks) · [Xử lý lỗi](#troubleshooting) · [Dọn AWS](#cleanup) · [Bảo vệ đồ án](#qa) · [Nguồn](#sources)
+**Mục lục:** [Tính năng](#features) · [Ảnh ứng dụng](#screenshots) · [Kiến trúc](#architecture) · [Chạy & kiểm thử](#local) · [Deploy](#deployment) · [Đánh giá](#evaluation) · [Bảo mật & giới hạn](#privacy) · [Xử lý lỗi](#troubleshooting) · [Dọn AWS](#cleanup) · [Bảo vệ đồ án](#qa) · [Nguồn](#sources)
 
 <a id="features"></a>
 ## Tính năng
@@ -17,6 +17,28 @@ README là tài liệu chính của dự án, gộp hướng dẫn kiến trúc,
 - Điểm danh từ 1–4 ảnh: detect, crop từng mặt, search và gộp điểm cao nhất. Trường hợp mơ hồ/trùng mặt phải được giảng viên duyệt.
 - Confirm có khóa/digest, audit sửa tay; mail có checkpoint và retry riêng. Xuất CSV UTF-8 BOM, chống formula injection.
 - PWA chỉ cache tài nguyên tĩnh; API/ảnh sinh trắc dùng NetworkOnly. Có thu hồi dữ liệu khuôn mặt, lifecycle ảnh và TTL dữ liệu tạm.
+
+<a id="screenshots"></a>
+## Ảnh ứng dụng
+
+Ảnh chụp từ ứng dụng thật ở **mock mode**, dữ liệu fixture giả. Ảnh upload do canvas sinh, không có người thật; đây không phải bằng chứng deploy hay nhận diện AWS.
+
+| Đăng nhập | Danh sách lớp |
+| --- | --- |
+| ![Đăng nhập mock](docs/screenshots/01-login-mock.png) | ![Lớp học mock](docs/screenshots/02-classes-mock.png) |
+
+| Ghi danh và consent | Duyệt điểm danh |
+| --- | --- |
+| ![Ghi danh mock](docs/screenshots/03-enrollment-mock.png) | ![Review mock](docs/screenshots/04-review-mock.png) |
+
+<details>
+<summary>Lịch sử và cách tái tạo screenshot</summary>
+
+![Lịch sử mock](docs/screenshots/05-history-mock.png)
+
+Trong `frontend/`, đặt `$env:CAPTURE_PORTFOLIO_SHOTS='1'` rồi chạy `npm run test:e2e`. Test chặn HTTPS ngoài localhost, chỉ dùng dữ liệu giả.
+
+</details>
 
 <a id="architecture"></a>
 ## Kiến trúc và luồng xử lý
@@ -123,30 +145,11 @@ Dùng các lệnh riêng ở trên hoặc workflow CI để kiểm tra đúng Py
 
 </details>
 
-<a id="screenshots"></a>
-## Ảnh ứng dụng
-
-Ảnh chụp từ ứng dụng thật ở **mock mode**, dữ liệu fixture giả. Ảnh upload do canvas sinh, không có người thật; đây không phải bằng chứng deploy hay nhận diện AWS.
-
-| Đăng nhập | Danh sách lớp |
-| --- | --- |
-| ![Đăng nhập mock](docs/screenshots/01-login-mock.png) | ![Lớp học mock](docs/screenshots/02-classes-mock.png) |
-
-| Ghi danh và consent | Duyệt điểm danh |
-| --- | --- |
-| ![Ghi danh mock](docs/screenshots/03-enrollment-mock.png) | ![Review mock](docs/screenshots/04-review-mock.png) |
-
-<details>
-<summary>Lịch sử và cách tái tạo screenshot</summary>
-
-![Lịch sử mock](docs/screenshots/05-history-mock.png)
-
-Trong `frontend/`, đặt `$env:CAPTURE_PORTFOLIO_SHOTS='1'` rồi chạy `npm run test:e2e`. Test chặn HTTPS ngoài localhost, chỉ dùng dữ liệu giả.
-
-</details>
-
 <a id="deployment"></a>
 ## Deploy AWS cá nhân — ap-southeast-1
+
+<details>
+<summary>Runbook deploy và checklist nghiệm thu AWS</summary>
 
 Đây là hướng dẫn cho người vận hành, **không phải biên bản đã deploy**. Dùng placeholder riêng, không commit secret/output tài khoản. Các lệnh AWS bên dưới có thể tạo phí hoặc thay đổi tài nguyên; không được chạy trong tác vụ gộp tài liệu này.
 
@@ -277,6 +280,8 @@ Cognito Console tại Singapore → UserPoolId từ output → tạo giảng vi�
 
 </details>
 
+</details>
+
 <a id="evaluation"></a>
 ## Đánh giá nhận diện và thực nghiệm
 
@@ -385,7 +390,7 @@ Phiếu **không** cấp quyền công khai ảnh nhận diện được; báo c
 
 </details>
 
-Căn cứ xử lý, nghĩa vụ xuyên biên giới và thời hạn học vụ cần nhà trường/người có chuyên môn xác nhận. [Nghị định 13/2023](https://chinhphu.vn/default.aspx?docid=207759&pageid=27160) và [Luật 91/2025/QH15](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578/57730.htm) được tài liệu hardening tham khảo ngày 07/12/2026; không coi một văn bản/checkbox là toàn bộ nghĩa vụ hoặc chứng nhận tuân thủ. Báo lỗi bảo mật theo [SECURITY.md](SECURITY.md).
+Căn cứ xử lý, nghĩa vụ xuyên biên giới và thời hạn học vụ cần nhà trường/người có chuyên môn xác nhận. [Nghị định 13/2023](https://chinhphu.vn/default.aspx?docid=207759&pageid=27160) và [Luật 91/2025/QH15](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578/57730.htm) được tham khảo trực tiếp từ hai nguồn chính thức nêu trên (kiểm tra ngày 07/12/2026); không coi một văn bản/checkbox là toàn bộ nghĩa vụ hoặc chứng nhận tuân thủ. Báo lỗi bảo mật theo [SECURITY.md](SECURITY.md).
 
 <a id="risks"></a>
 ## Giới hạn và rủi ro còn lại
@@ -401,10 +406,13 @@ Căn cứ xử lý, nghĩa vụ xuyên biên giới và thời hạn học vụ 
 | Xóa/lưu giữ | Purge/lifecycle/TTL có độ trễ và có thể lỗi; lịch sử/CSV/hộp thư cần quy trình riêng. |
 | Deploy và supply chain | Thu hẹp CSP API origin, xử lý log group có sẵn; theo dõi 4 advisory npm moderate, không force-update major chỉ để bỏ cảnh báo. CI từ xa/AWS thật chưa xác minh. |
 
-**Lộ trình Liveness, chưa triển khai:** selfie video một người qua Amplify/session backend, không áp trực tiếp ảnh nhóm. Tài liệu hardening ghi nhận FAQ ngày 07/12/2026 chưa liệt kê Singapore; phải kiểm tra lại vùng hỗ trợ trước thiết kế. Nếu dùng vùng khác cần consent riêng, đo latency/chi phí, binding user/session, TTL/replay và bucket audit cùng vùng phù hợp. Xem [FAQ](https://docs.aws.amazon.com/rekognition/latest/dg/face-liveness-faq.html) và [luồng AWS](https://docs.aws.amazon.com/rekognition/latest/dg/face-liveness.html). Chưa thêm code/dependency Liveness.
+**Lộ trình Liveness, chưa triển khai:** selfie video một người qua Amplify/session backend, không áp trực tiếp ảnh nhóm. Theo [AWS Face Liveness FAQ](https://docs.aws.amazon.com/rekognition/latest/dg/face-liveness-faq.html) (kiểm tra ngày 08/12/2026), danh sách vùng hỗ trợ chưa liệt kê Singapore; phải kiểm tra lại vùng hỗ trợ trước thiết kế. Nếu dùng vùng khác cần consent riêng, đo latency/chi phí, binding user/session, TTL/replay và bucket audit cùng vùng phù hợp. Xem [FAQ](https://docs.aws.amazon.com/rekognition/latest/dg/face-liveness-faq.html) và [luồng AWS](https://docs.aws.amazon.com/rekognition/latest/dg/face-liveness.html). Chưa thêm code/dependency Liveness.
 
 <a id="troubleshooting"></a>
 ## Xử lý lỗi
+
+<details>
+<summary>Tra cứu lỗi thường gặp và lệnh xem logs</summary>
 
 | Hiện tượng | Kiểm tra và hướng xử lý |
 | --- | --- |
@@ -432,6 +440,8 @@ sam logs -n StudentsFunction --stack-name "$STACK_NAME" --region ap-southeast-1 
 sam logs -n EnrollmentFunction --stack-name "$STACK_NAME" --region ap-southeast-1 --profile "$env:AWS_PROFILE" --tail
 sam logs -n AttendanceFunction --stack-name "$STACK_NAME" --region ap-southeast-1 --profile "$env:AWS_PROFILE" --tail
 ```
+
+</details>
 
 <a id="cleanup"></a>
 ## Dọn tài nguyên AWS khi kết thúc
@@ -510,7 +520,7 @@ Quản lý/xóa dataset, CSV, thư và credential dành riêng cho demo theo ch�
 <a id="sources"></a>
 ## Nguồn và giấy phép
 
-Nguồn chính thống được tài liệu hardening kiểm tra ngày 07/12/2026; phiên bản/trạng thái dịch vụ có thể đổi, phải tra lại trước triển khai:
+Đối chiếu trực tiếp [AWS DetectFaces API](https://docs.aws.amazon.com/rekognition/latest/APIReference/API_DetectFaces.html) và [AWS Face Liveness FAQ](https://docs.aws.amazon.com/rekognition/latest/dg/face-liveness-faq.html), kiểm tra ngày 08/12/2026; phiên bản/trạng thái dịch vụ có thể đổi, phải tra lại trước triển khai:
 
 - [AWS DetectFaces](https://docs.aws.amazon.com/rekognition/latest/APIReference/API_DetectFaces.html), [Rekognition pricing](https://aws.amazon.com/rekognition/pricing/), [DynamoDB TTL](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ttl-expired-items.html), [CloudFront response headers](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/understanding-response-headers-policies.html).
 - [Node distributions](https://nodejs.org/dist/index.json), [Pillow 13.0.0 release notes](https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html), [Gitleaks releases](https://github.com/gitleaks/gitleaks/releases), [checkout releases](https://github.com/actions/checkout/releases), [setup-node releases](https://github.com/actions/setup-node/releases), [setup-python releases](https://github.com/actions/setup-python/releases). CI pin action SHA và kiểm checksum Gitleaks; không suy bản local luôn là mới nhất.
