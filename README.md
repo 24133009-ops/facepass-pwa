@@ -5,6 +5,20 @@
 - **Khu vực triển khai (Region):** `ap-southeast-1` (Singapore)
 - **Kiến trúc Serverless:** AWS SAM, HTTP API Gateway v2, Lambda (Python 3.12), Amazon Rekognition, DynamoDB (On-Demand), S3 (SSE-S3 AES-256), Amazon Cognito User Pool, CloudFront CDN, SSM Parameter Store (Gmail SMTP), React 18, Vite, TypeScript, Tailwind CSS, PWA Service Worker.
 
+### Chạy thử Rekognition sau khi clone
+
+Từ thư mục gốc của bản clone, chạy:
+
+```sh
+cd frontend
+npm ci
+npm run dev:aws
+```
+
+Mở `http://localhost:5173` và đăng nhập bằng tài khoản giảng viên đã được cấp trên Cognito của nhóm. Lệnh này dùng API của stack `facepass-api-dev` tại Singapore. Địa chỉ localhost và cổng 5173 phải khớp với cấu hình CORS của API và S3. Nếu cổng đang bận, dừng phiên FacePass cũ bằng Ctrl+C rồi chạy lại.
+
+Để thử đối sánh, tạo lớp, thêm sinh viên, đăng ký ảnh khuôn mặt rồi tải ảnh lớp lên để điểm danh. Để chạy demo với dữ liệu mẫu và tài khoản demo, dùng `npm run dev`.
+
 ### Điểm danh bằng ảnh tập thể trên AWS
 
 Sau khi giảng viên đăng nhập và chọn lớp, web xin URL tải ảnh cho một phiên điểm danh. S3 nhận ảnh JPEG dưới tiền tố `attendance/` và gửi sự kiện `ObjectCreated` đến Lambda `AttendancePhotoFunction`. Lambda dò từng khuôn mặt, đối chiếu với collection của lớp, lưu kết quả tạm vào S3 và cập nhật phiên trong DynamoDB. Web đọc `GET /api/classes/{classId}/attendance/{sessionId}/result` (202 khi đang xử lý, 200 khi có kết quả). Giảng viên duyệt kết quả trước khi ghi nhận điểm danh và gửi email.

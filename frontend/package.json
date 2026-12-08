@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:aws": "vite --mode aws --host localhost --port 5173 --strictPort",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run"
