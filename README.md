@@ -113,36 +113,41 @@ Mở URL localhost Vite in ra. Tài khoản **giả** hiển thị trên màn h�
 <a id="testing"></a>
 ## Kiểm thử và tình trạng đã xác minh
 
-Kết quả được ghi nhận trong đợt hardening **07/12/2026**, không phải mọi lần sửa tài liệu đều chạy lại toàn bộ:
+Kiểm tra ngày **13/12/2026**, bản ứng dụng trên AWS từ commit **`00093e6`**, stack `facepass-lab-dev`, vùng `us-east-1`. Các commit tài liệu/công cụ kiểm tra tiếp sau không thay đổi mã backend/frontend của bản ứng dụng này.
 
-| Hạng mục | Kết quả local đã ghi nhận |
+**[Mở FacePass HTTPS trên AWS Lab](https://zrtv8d54vd.execute-api.us-east-1.amazonaws.com)**. Bản này dùng API Gateway/Lambda phục vụ S3 private; không phải CloudFront. Cần tài khoản giảng viên do quản trị cấp. Link phụ thuộc trạng thái Lab và tài nguyên chưa bị dọn/reset.
+
+| Hạng mục | Kết quả thực tế |
 | --- | --- |
-| Backend, Python 3.12.10 Windows x64 | 129 pytest tests pass, 10 subtests; coverage 79%. |
-| Frontend, Node 24.17.0 | 16 Vitest tests; lint/typecheck/build pass. |
-| Playwright | 3 E2E pass: CSP trên bản build, luồng mock trọn vẹn, API/ảnh không cache khi offline. |
-| Hạ tầng/chất lượng | SAM validate --lint, cfn-lint, Ruff, pip check pass. |
-| Security | Gitleaks lịch sử Git pass; pip-audit không thấy lỗ hổng đã biết; npm audit gate high pass, còn 4 advisory moderate trong Workbox/glob/minimatch. |
+| Backend, Python 3.12.10 Windows x64 | **169 test + 55 subtest pass**; chưa đo lại coverage. |
+| Frontend | **28 Vitest test**, lint/typecheck pass trong lần tích hợp; build production cấu hình AWS thật pass. Giao diện nguồn không đổi trong lần deploy Lab. |
+| E2E mock | **3 test pass**: CSP, luồng mock, không cache API/ảnh. Đây không phải số lượt nhận diện thật. |
+| Artifact Lambda | SAM build Linux x86_64 bằng image ghim digest; cả **6 handler** cold-import pass trên Linux Python 3.12.16 với mạng tắt. |
+| Hạ tầng AWS | Stack **UPDATE_COMPLETE**; **15 route nghiệp vụ JWT**, 4 route static công khai; hai bucket chặn public, CORS ảnh chỉ đúng origin HTTPS. |
+| HTTPS smoke | **14/14 pass**: web, CSP/HSTS/nosniff/chống iframe, SW/manifest đúng định dạng, SHA/API khớp và năm GET không token trả 401. [Script](scripts/smoke_aws.py). |
+| Auth/owner/lỗi nhận diện AWS thật | **16/16 pass**: hai tài khoản QA hoàn tất password challenge, owner khác bị 403, upload ảnh JPEG đen → S3 job → lỗi không mặt 422; confirm lượt lỗi bị 409. Fixture và user QA đã dọn. [Script](scripts/verify_aws_flow.py). |
+| Browser production | Chrome tải PWA thật, SW activated, offline vẫn có tài nguyên tĩnh; API/ảnh thử không được cache. UI hoàn tất NEW_PASSWORD_REQUIRED qua Cognito thật và gọi API có JWT trả 200; localStorage/sessionStorage trống; reload yêu cầu đăng nhập lại. |
+| Mail qua Lambda | **7/7 pass** với session thủ công tổng hợp: SSM SecureString, confirm → Gmail accept, recipient lấy server, confirm lặp giữ checkpoint, retry mail sent bị chặn, CSV có BOM; đã dọn fixture. Người nhận đã xác nhận nhận cả mail Cognito và mail DEMO. [Script](scripts/verify_aws_mail.py). |
+| Dependency | pip check/Ruff pass; pip-audit runtime trong Linux không thấy lỗ hổng đã biết. npm còn **4 moderate, 0 high/critical**; chưa có bản vá trong dependency major tương thích, không ép downgrade PWA. |
 
-CI GitHub trên commit cuối, deploy AWS bản hardening, headers thực tế, accuracy, latency và chi phí **chưa xác minh**. Badge chỉ phản ánh workflow từ xa sau push. Các test backend cũ vẫn được giữ; các job backend/frontend/infra/security nằm chung trong [ci.yml](.github/workflows/ci.yml).
+**Giới hạn bằng chứng:** ảnh đen chỉ kiểm đường lỗi, fixture mail được seed thủ công và ghi rõ DEMO; chúng không chứng minh nhận đúng khuôn mặt hay luồng ảnh người thật → confirm → mail. Chưa nghiệm thu camera thật trên bản Lab mới, index 2–3 ảnh người thật, gộp 1–4 ảnh lớp thật hoặc accuracy/latency/chi phí thực nghiệm. CI GitHub trên commit mới nhất chưa xác minh vì chưa push. Kết quả lịch sử 07/12 là 129 test backend + 10 subtest và coverage 79%; không dùng coverage cũ làm coverage hiện tại.
 
-Lần tích hợp nhánh `release/finalize-aws`, kiểm tra local ngày **12/12/2026** (bảng trên là kết quả lịch sử, không cộng dồn):
+Các báo cáo JSON và screenshot kiểm tra nằm trong `backend/.aws-sam/` được Git ignore (`aws-smoke.json`, `flow-check.json`, `mail-check.json`, `browser-check.json`, `browser-auth-check.json`); không commit token/password/CSV chứa email hay ảnh sinh trắc. Các test backend cũ được giữ; workflow ở [ci.yml](.github/workflows/ci.yml).
 
-| Hạng mục | Kết quả đã chạy lại |
-| --- | --- |
-| Backend, Python 3.12.10 Windows x64 | **151 tests, 19 subtests pass**; chưa đo lại coverage. |
-| Frontend | **28 Vitest tests**, lint, TypeScript và build production pass. |
-| Chrome / Playwright | **3 E2E mock pass**, gồm CSP và không cache API/ảnh. |
-| Hạ tầng | cfn-lint và SAM validate --lint pass cho template gốc lẫn template Learner Lab sinh ra; Ruff pass. |
-| Đóng gói Lambda | SAM build container Linux x86_64 thành công cho layer và cả năm function; image ghim digest trong script deploy. |
-| Cold start artifact | Import từng handler trong năm tiến trình riêng và xử lý JPEG pass trên **Linux Python 3.12.16**, mạng tắt, artifact chỉ đọc. Đây chưa phải invoke Lambda trên AWS. |
-| Dependency frontend | `npm audit --audit-level=high` pass; còn **4 moderate**, không có high/critical trong báo cáo hiện tại. Không dùng `audit fix --force` để đổi major PWA ngoài phạm vi. |
-| Dependency Lambda | `pip-audit` trên toàn bộ requirements đã ghim trong container Linux: không tìm thấy lỗ hổng đã biết. Python embedded Windows thiếu `venv` nên không chạy audit bằng runtime đó. |
+<details>
+<summary>Chạy lại kiểm tra AWS có chủ đích</summary>
 
-Các kiểm tra này không gọi Rekognition/SMTP thật. Phiên đăng nhập AWS chính thức đã hết thời gian chờ trước khi xác thực xong; quyền LabRole, stack, CloudFront, SSM và demo AWS vẫn **chưa xác minh**. Không suy ra accuracy hay trạng thái CI từ số test local.
+Các lệnh sau gọi AWS thật và có thể tạo phí nhỏ. Flow probe dùng user/lớp/ảnh đen tạm và dọn đúng lượt. Mail probe seed một session demo thủ công, trực tiếp invoke Lambda với context kiểm thử, **không kiểm JWT ở lần invoke này**; JWT/owner isolation được kiểm riêng trong flow probe. Chỉ dùng email nhận thử đã đồng ý; thư có chữ DEMO, không phải thông báo học vụ thật.
 
-Kiểm tra bổ sung **13/12/2026**: helper deploy trên Windows PowerShell 5.1 đã được sửa và kiểm tra các trường hợp lệnh thành công có stderr, mã thoát lỗi, thiếu executable, che account ID và khôi phục preference. Năm GET không token tới API dùng chung trong `.env.aws` đều trả 401; đây chưa phải bằng chứng bản release đã deploy hay mail/nhận diện hoạt động. Audit vẫn còn bốn moderate và không có bản vá tương thích trong dependency range hiện tại; không ép đổi major PWA.
+```powershell
+py -3.12 scripts/smoke_aws.py --web-url https://zrtv8d54vd.execute-api.us-east-1.amazonaws.com --api-url https://zrtv8d54vd.execute-api.us-east-1.amazonaws.com --expected-commit 00093e656986f0821d669b49a3f61c44e1b16003
+py -3.12 scripts/verify_aws_flow.py --allow-aws --profile '<AWS_PROFILE>' --region us-east-1 --stack-name facepass-lab-dev
+py -3.12 scripts/verify_aws_mail.py --allow-aws --profile '<AWS_PROFILE>' --region us-east-1 --stack-name facepass-lab-dev --recipient '<EMAIL_TEST_OWNED>'
+```
 
-Phương án hosting Lab bổ sung đã pass **169 test backend + 55 subtest**, gồm static handler, JWT route, bucket private, CORS bootstrap/public và chặn confirm lượt quét lỗi/chưa xong. Phiên CLI Lab đã xác thực và kiểm kê tài nguyên thành công; kiểm tra IAM trả `implicitDeny` với ListDistributions/CreateDistribution/CreateOriginAccessControl/CreateResponseHeadersPolicy. Hai parameter Gmail chưa có. Các kết quả này không thay thế smoke web HTTPS, đăng nhập ứng dụng, mail nhận thực tế hoặc thực nghiệm nhận diện sau deploy.
+Probe không tự retry nếu kết quả gửi chưa rõ; giữ checkpoint processing/delivery_unknown để đối soát. `sent` là SMTP accept; xác nhận Inbox/Spam là bước độc lập của người nhận. Sau khi thay App Password, redeploy Lambda theo quy trình được rà soát để các container đọc lại SSM, vì credential mail đang cache theo container.
+
+</details>
 
 <details>
 <summary>Lệnh kiểm tra local</summary>
@@ -180,7 +185,7 @@ Dùng các lệnh riêng ở trên hoặc workflow CI để kiểm tra đúng Py
 <details>
 <summary>Runbook deploy và checklist nghiệm thu AWS</summary>
 
-Đây là quy trình, **không phải biên bản đã deploy**. Tại lần tích hợp này chưa xác thực được phiên AWS; chưa có link CloudFront hay kết quả gửi/nhận mail của bản release. Không gửi key/token qua chat, không commit credential. Chỉ chạy lệnh tạo tài nguyên sau khi chọn đúng account/region/stack và kiểm tra ngân sách.
+Đây là runbook tái lập. Bản Lab đã có biên bản kiểm tra ở mục trên; CloudFront trên tài khoản cá nhân vẫn chưa triển khai/xác minh. Không gửi key/token qua chat, không commit credential. Chỉ chạy lệnh tạo tài nguyên sau khi chọn đúng account/region/stack và kiểm tra ngân sách.
 
 ### 1. Chọn môi trường, đăng nhập và chuẩn bị mail
 
@@ -388,7 +393,7 @@ Căn cứ xử lý, nghĩa vụ xuyên biên giới và thời hạn học vụ 
 | Quy mô/DoS/chi phí | Tối đa 4 ảnh, tổng 60 mặt detect kể cả trùng người, kết quả 300 KB; HTTP Lambda 25 giây, worker S3 120 giây. Có manifest/job S3, chưa có SQS/DLQ/benchmark tải hay tự thu hồi scan lease; budget chỉ cảnh báo. |
 | Mail và thao tác bị ngắt | Có khóa/checkpoint; delivery_unknown cần đối soát. Không exactly-once cho SMTP, không worker tự sửa mọi session mắc kẹt. |
 | Xóa/lưu giữ | Purge/lifecycle/TTL có độ trễ và có thể lỗi; lịch sử/CSV/hộp thư cần quy trình riêng. |
-| Deploy và supply chain | Thu hẹp CSP API origin, xử lý log group có sẵn; theo dõi 4 advisory npm moderate, không force-update major chỉ để bỏ cảnh báo. CI từ xa/AWS thật chưa xác minh. |
+| Deploy và supply chain | Thu hẹp CSP API origin, xử lý log group có sẵn; theo dõi 4 advisory npm moderate, không force-update major chỉ để bỏ cảnh báo. CI từ xa chưa xác minh; Lab đã có các kiểm tra thật nêu trên, chưa benchmark tải/chi phí hoặc nghiệm thu ảnh lớp thật. |
 
 **Lộ trình Liveness, chưa triển khai:** selfie video một người qua Amplify/session backend, không áp trực tiếp ảnh nhóm. Theo [AWS Face Liveness FAQ](https://docs.aws.amazon.com/rekognition/latest/dg/face-liveness-faq.html) (kiểm tra ngày 08/12/2026), danh sách vùng hỗ trợ chưa liệt kê Singapore; phải kiểm tra lại vùng hỗ trợ trước thiết kế. Nếu dùng vùng khác cần consent riêng, đo latency/chi phí, binding user/session, TTL/replay và bucket audit cùng vùng phù hợp. Xem [FAQ](https://docs.aws.amazon.com/rekognition/latest/dg/face-liveness-faq.html) và [luồng AWS](https://docs.aws.amazon.com/rekognition/latest/dg/face-liveness.html). Chưa thêm code/dependency Liveness.
 

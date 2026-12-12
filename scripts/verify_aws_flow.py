@@ -130,7 +130,8 @@ def run(args):
                 TemporaryPassword=password, MessageAction="SUPPRESS",
                 UserAttributes=[{"Name": "email", "Value": username}])
             attributes = {entry["Name"]: entry["Value"] for entry in created["User"]["Attributes"]}
-            owners.append(attributes["sub"])
+            # Match common.auth.get_teacher_id: email, then Cognito username, then sub.
+            owners.append(attributes.get("email") or created["User"].get("Username") or attributes["sub"])
             auth = cognito.initiate_auth(ClientId=client_id, AuthFlow="USER_PASSWORD_AUTH",
                 AuthParameters={"USERNAME": username, "PASSWORD": password})
             record("temporary user " + suffix + " requires password change", auth.get("ChallengeName") == "NEW_PASSWORD_REQUIRED")
