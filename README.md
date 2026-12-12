@@ -64,6 +64,8 @@ flowchart LR
 
 CloudFront hiện chỉ phục vụ S3, **không proxy `/api`**. Build production phải đặt `VITE_API_URL` bằng output `ApiUrl` và cấu hình Cognito client ID. Nguồn: [template SAM](backend/template.yaml), [API client](frontend/src/services/api.ts).
 
+Trong Learner Lab không được cấp quyền CloudFront, bộ sinh template hỗ trợ `--hosting api-gateway`: thêm Lambda tĩnh thứ sáu để phục vụ asset từ **bucket frontend vẫn private** qua HTTPS của HTTP API. Bốn route GET/HEAD tĩnh công khai; 15 route nghiệp vụ vẫn dùng Cognito JWT. Handler chỉ đọc allowlist asset, có CSP/HSTS, không đọc bucket ảnh hoặc fallback HTML cho API/SW thiếu file. Đây là phương án demo Lab, có thêm chi phí API/Lambda và cold start so với CDN; template tài khoản cá nhân vẫn giữ CloudFront. Xem [bộ sinh](scripts/prepare_lab_template.py), [static handler](backend/src/handlers/static_handler.py).
+
 **Ghi danh:** xác minh chủ lớp, sinh viên và consent → cấp POST riêng cho từng ảnh → upload đủ 2–3 ảnh → khóa hồ sơ → kiểm đúng một mặt/chất lượng → index từng ảnh → lưu face IDs/receipt → purge ảnh best effort trong `finally`. Lỗi rõ kết quả rollback các vector mới đã biết; lỗi chưa rõ kết quả giữ trạng thái `processing/reconcile` để đối soát, không index lặp mù. Xem [enrollment handler](backend/src/handlers/enrollment_handler.py), [Rekognition](backend/src/common/rekognition.py), [operations](backend/src/common/operations.py).
 
 ```mermaid
@@ -140,6 +142,8 @@ Các kiểm tra này không gọi Rekognition/SMTP thật. Phiên đăng nhập 
 
 Kiểm tra bổ sung **13/12/2026**: helper deploy trên Windows PowerShell 5.1 đã được sửa và kiểm tra các trường hợp lệnh thành công có stderr, mã thoát lỗi, thiếu executable, che account ID và khôi phục preference. Năm GET không token tới API dùng chung trong `.env.aws` đều trả 401; đây chưa phải bằng chứng bản release đã deploy hay mail/nhận diện hoạt động. Audit vẫn còn bốn moderate và không có bản vá tương thích trong dependency range hiện tại; không ép đổi major PWA.
 
+Phương án hosting Lab bổ sung đã pass **167 test backend + 50 subtest** trên Python 3.12.10. Phiên CLI Lab đã xác thực và kiểm kê tài nguyên thành công; kiểm tra IAM trả `implicitDeny` với ListDistributions/CreateDistribution/CreateOriginAccessControl/CreateResponseHeadersPolicy. Hai parameter Gmail chưa có. Các kết quả này không thay thế smoke web HTTPS, đăng nhập ứng dụng, mail nhận thực tế hoặc thực nghiệm nhận diện sau deploy.
+
 <details>
 <summary>Lệnh kiểm tra local</summary>
 
@@ -206,25 +210,29 @@ if ($LASTEXITCODE -ne 0) { throw 'Preflight FAIL; dừng để xử lý.' }
 
 [Template gốc](backend/template.yaml) tạo Cognito, HTTP API/JWT/CORS/throttling, bốn bảng DynamoDB, hai bucket private, CloudFront/OAC/security headers, **năm Lambda**, Pillow layer, execution roles, năm log groups và budget có điều kiện. Collection Rekognition được tạo khi thêm lớp, không thuộc CloudFormation.
 
-[Script Lab](scripts/prepare_lab_template.py) sinh template trong `backend/.aws-sam/` được Git ignore: năm function dùng **LabRole có sẵn**, bỏ Policies sinh IAM role, budget mặc định tắt. Không sửa template gốc hoặc ghi account/role ARN vào mã nguồn. Quyền thực tế của LabRole và dịch vụ được lab cho phép **chưa xác minh**. CloudFormation vẫn phải cấp quyền invoke cho S3/API.
+[Script Lab](scripts/prepare_lab_template.py) sinh template trong `backend/.aws-sam/` được Git ignore: các function dùng **LabRole có sẵn**, bỏ Policies sinh IAM role, budget mặc định tắt. `--hosting cloudfront` giữ năm function; `--hosting api-gateway` dùng sáu function và bỏ các resource CloudFront, giữ cả hai bucket private. Không sửa template gốc hoặc ghi account/role ARN vào mã nguồn. CloudFormation vẫn phải cấp quyền invoke cho S3/API; quyền tạo tài nguyên phải được kiểm bằng changeset/deploy thực tế.
 
 [Script triển khai](scripts/deploy.ps1) yêu cầu working tree sạch; kiểm danh tính, preflight và LabRole; validate rồi build container Python 3.12/x86_64 bằng image ghim digest. Mặc định chỉ chuẩn bị changeset; có thể upload artifact tạo phí nhỏ, chưa tạo toàn bộ ứng dụng:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Target LearnerLab -Profile "$PROFILE" -Region "$REGION" -StackName "$STACK_NAME" -Stage dev
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Target LearnerLab -Hosting ApiGateway -Profile "$PROFILE" -Region "$REGION" -StackName "$STACK_NAME" -Stage dev
 ```
 
 Rà CloudFormation changeset trong đúng account/region: resource/IAM, thay thế hoặc xóa dữ liệu, tên stack/Stage, budget và các lỗi quyền. Không xóa log groups/dữ liệu để ép deploy. Chỉ thực thi sau khi rà:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Target LearnerLab -Profile "$PROFILE" -Region "$REGION" -StackName "$STACK_NAME" -Stage dev -Execute
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Target LearnerLab -Hosting ApiGateway -Profile "$PROFILE" -Region "$REGION" -StackName "$STACK_NAME" -Stage dev -Execute
 ```
 
 Tài khoản cá nhân dùng `-Target Personal -Region ap-southeast-1 -Stage prod -BudgetEmail '<BUDGET_ALERT_EMAIL>'`, trước hết cũng chạy không `-Execute`. Template dùng tên bucket theo AccountId/Stage nhưng không có region: cùng Stage ở hai vùng có thể trùng tên. SSM path không có Stage nên có thể dùng chung mail credential. Không dùng samconfig cũ để đoán môi trường.
 
+Mặc định preflight vẫn bắt buộc hai SSM SecureString. Nếu chủ động triển khai hạ tầng trước khi có Gmail, truyền **`-AllowMissingMail`**: chỉ cho phép thiếu parameter và in trạng thái mail chưa cấu hình; vẫn dừng nếu sai kiểu SecureString, lỗi quyền SSM hoặc lỗi AWS khác. Không tạo giá trị mail giả. Nghiệm thu gửi/nhận thư phải hoàn tất riêng sau khi chủ Gmail cấu hình thông tin thật trực tiếp qua Console.
+
 ### 3. Frontend công khai, outputs và tài khoản giảng viên
 
 Sau `-Execute`, script đọc outputs, đối chiếu `ReleaseCommit` với Git SHA; build frontend với mock=false, đúng API/client ID/region và transport batch; ghi `_release.json`, sync **chỉ frontend bucket**, đặt cache-control cho index/SW/manifest, invalidation và chờ CloudFront. Script in **Frontend URL** dạng HTTPS; đó mới là link mở web ngoài localhost.
+
+Với `-Hosting ApiGateway`, URL lấy từ `FrontendUrl`, không gọi CloudFront. Script cập nhật stack thêm một lần với `FrontendOrigin` và CSP API origin đúng output vừa tạo trước khi upload frontend; dùng parameter để tránh vòng phụ thuộc API/Lambda/S3. Handler đặt header cache cho asset và metadata; không cần invalidation CDN. `FrontendUrl` thay thế `DistributionId`/`CloudFrontDomain` trong outputs của template Lab này. Quyền JWT ở route nghiệp vụ không bị tắt khi mở các route asset. Cơ chế override authorizer theo route và response Lambda HTTP API theo [AWS SAM](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/sam-property-function-httpapifunctionauth.html) và [HTTP API Lambda integration](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html), kiểm tra 13/12/2026.
 
 CloudFront chỉ phục vụ S3, **không proxy `/api`**. Script override `frontend/.env.production` đang là `/api` bằng `ApiUrl`; API client tự nối `/api`. Không thêm `/api` vào output. `_release.json` chỉ chứa SHA, API URL công khai và thời gian build, không có secret. `--delete` xóa object đích thừa: script kiểm hai bucket khác nhau, vẫn phải chọn đúng stack trước khi chạy.
 

@@ -15,6 +15,7 @@
 [CmdletBinding()]
 param(
     [switch]$SkipAws,
+    [switch]$AllowMissingMail,
     [string]$Profile = $env:AWS_PROFILE,
     [ValidatePattern("^[a-z]{2}(-[a-z0-9]+)+-[0-9]$")]
     [string]$Region = "ap-southeast-1"
@@ -27,6 +28,7 @@ if (-not $ROOT_DIR) { $ROOT_DIR = "C:\dev\facepass-pwa" }
 Set-Location -Path $ROOT_DIR
 
 $hasFail = $false
+$mailMissing = $false
 $awsArgs = @("--region", $Region, "--no-cli-pager")
 if ($Profile) { $awsArgs += @("--profile", $Profile) }
 $env:AWS_EC2_METADATA_DISABLED = "true"
@@ -198,7 +200,9 @@ if ($SkipAws) {
                     Write-Fail "SSM Username Param" "/facepass/gmail/username has Type '$($userParam.Type)', expected SecureString"
                 }
             } else {
-                Write-Fail "SSM Username Param" "Missing parameter /facepass/gmail/username in Parameter Store"
+                $mailMissing = $true
+                if ($AllowMissingMail) { Write-Warn "SSM Username Param" "Missing; infrastructure-only deployment requested. Mail is NOT ready." }
+                else { Write-Fail "SSM Username Param" "Missing parameter /facepass/gmail/username in Parameter Store" }
             }
 
             if ($passParam) {
@@ -208,7 +212,9 @@ if ($SkipAws) {
                     Write-Fail "SSM Password Param" "/facepass/gmail/app_password has Type '$($passParam.Type)', expected SecureString"
                 }
             } else {
-                Write-Fail "SSM Password Param" "Missing parameter /facepass/gmail/app_password in Parameter Store"
+                $mailMissing = $true
+                if ($AllowMissingMail) { Write-Warn "SSM Password Param" "Missing; infrastructure-only deployment requested. Mail is NOT ready." }
+                else { Write-Fail "SSM Password Param" "Missing parameter /facepass/gmail/app_password in Parameter Store" }
             }
         } catch {
             Write-Fail "SSM Parse Error" "Failed to parse describe-parameters JSON output"
@@ -284,6 +290,8 @@ if ($hasFail) {
 } else {
     if ($SkipAws) {
         Write-Host "   PREFLIGHT RESULT: LOCAL CHECKS PASSED; AWS NOT VERIFIED." -ForegroundColor Yellow
+    } elseif ($mailMissing) {
+        Write-Host "   PREFLIGHT RESULT: INFRASTRUCTURE CHECKS PASSED; MAIL NOT CONFIGURED." -ForegroundColor Yellow
     } else {
         Write-Host "   PREFLIGHT RESULT: CHECKS PASSED; review the changeset and run AWS smoke tests." -ForegroundColor Green
     }

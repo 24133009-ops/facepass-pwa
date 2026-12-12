@@ -53,6 +53,9 @@ jobs:
       - run: python scripts/prepare_lab_template.py --region us-east-1
       - run: sam validate --lint --template-file backend/.aws-sam/lab-template.yaml --region us-east-1
       - run: cfn-lint backend/.aws-sam/lab-template.yaml
+      - run: python scripts/prepare_lab_template.py --region us-east-1 --hosting api-gateway --output backend/.aws-sam/lab-api-template.yaml
+      - run: sam validate --lint --template-file backend/.aws-sam/lab-api-template.yaml --region us-east-1
+      - run: cfn-lint backend/.aws-sam/lab-api-template.yaml
   security:
     runs-on: ubuntu-latest
     timeout-minutes: 15

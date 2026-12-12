@@ -76,6 +76,9 @@ class TestHandlersImport(unittest.TestCase):
     def test_attendance_photo_handler_import(self):
         self.check_handler_import('handlers.attendance_photo_handler')
 
+    def test_static_handler_import(self):
+        self.check_handler_import('handlers.static_handler')
+
 
 if __name__ == '__main__':
     unittest.main()
