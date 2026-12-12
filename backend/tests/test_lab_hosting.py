@@ -88,9 +88,9 @@ class LabHostingTests(unittest.TestCase):
         expected = {'Ref': 'FrontendOrigin'}
         self.assertEqual(template['Globals']['Function']['Environment']['Variables']['ALLOWED_ORIGIN'], expected)
         self.assertEqual(resources['HttpApiGateway']['Properties']['CorsConfiguration']['AllowOrigins'],
-                         ['http://localhost:5173', expected])
+                         [expected])
         for rule in resources['PhotoStorageBucket']['Properties']['CorsConfiguration']['CorsRules']:
-            self.assertEqual(rule['AllowedOrigins'], ['http://localhost:5173', expected])
+            self.assertEqual(rule['AllowedOrigins'], [expected])
         pattern = template['Parameters']['FrontendOrigin']['AllowedPattern']
         for valid in ['http://localhost:5173', 'https://example.com', 'https://sample.execute-api.us-east-1.amazonaws.com']:
             self.assertIsNotNone(re.fullmatch(pattern, valid))
@@ -117,3 +117,15 @@ class LabHostingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare(self.source, 'us-east-1', 'public-s3')
         self.assertEqual(before, self.source.read_bytes())
+
+    def test_bootstrap_and_public_origin_resolve_without_duplicate_cors_items(self):
+        template = prepare(self.source, 'us-east-1', 'api-gateway')
+        resources = template['Resources']
+        lists = [resources['HttpApiGateway']['Properties']['CorsConfiguration']['AllowOrigins']]
+        lists.extend(rule['AllowedOrigins'] for rule in
+                     resources['PhotoStorageBucket']['Properties']['CorsConfiguration']['CorsRules'])
+        for origin in ('http://localhost:5173', 'https://example.execute-api.us-east-1.amazonaws.com'):
+            with self.subTest(origin=origin):
+                for values in lists:
+                    resolved = [origin if value == {'Ref': 'FrontendOrigin'} else value for value in values]
+                    self.assertEqual(len(resolved), len(set(resolved)))

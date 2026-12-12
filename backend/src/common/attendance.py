@@ -142,6 +142,8 @@ def confirm(body, class_id, session_id, class_info, teacher_id, context):
     session = db.get_session(class_id, session_id)
     if not session:
         raise RequestError("Không tìm thấy buổi học", 404)
+    if session.get("status") in ("queued", "scanning", "scan_failed"):
+        raise RequestError("Chưa có kết quả quét hợp lệ; không thể chốt điểm danh từ lượt quét đang chạy hoặc đã lỗi", 409)
     # Preserve the safety of sessions confirmed by the old version.
     if session.get("status") == "confirmed" and not session.get("confirmDigest"):
         raise RequestError("Buổi học đã được xác nhận và đã gửi email cảnh báo trước đó.")

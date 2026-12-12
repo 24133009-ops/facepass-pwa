@@ -253,6 +253,18 @@ class TestConfirm(HardeningCase):
         self.save.assert_not_called()
         self.send.assert_not_called()
 
+    def test_failed_or_unfinished_scan_cannot_be_confirmed_as_absent(self):
+        for status in ("queued", "scanning", "scan_failed"):
+            with self.subTest(status=status):
+                self.session.return_value = {"status": status}
+                with self.assertRaises(RequestError) as caught:
+                    self.confirm()
+                self.assertEqual(caught.exception.status, 409)
+        self.claim.assert_not_called()
+        self.save.assert_not_called()
+        self.mark.assert_not_called()
+        self.send.assert_not_called()
+
     def test_two_parallel_confirmations_have_one_writer_and_sender(self):
         barrier = threading.Barrier(2)
         lock = threading.Lock()

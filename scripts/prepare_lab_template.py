@@ -32,10 +32,9 @@ def api_gateway_hosting(template):
         'Description': 'Public HTTPS frontend origin or localhost development origin; no path or trailing slash.'}
     origin = {'Ref': 'FrontendOrigin'}
     template['Globals']['Function']['Environment']['Variables']['ALLOWED_ORIGIN'] = origin
-    resources['HttpApiGateway']['Properties']['CorsConfiguration']['AllowOrigins'] = [
-        'http://localhost:5173', origin]
+    resources['HttpApiGateway']['Properties']['CorsConfiguration']['AllowOrigins'] = [origin]
     for rule in resources['PhotoStorageBucket']['Properties']['CorsConfiguration']['CorsRules']:
-        rule['AllowedOrigins'] = ['http://localhost:5173', origin]
+        rule['AllowedOrigins'] = [origin]
     policy = resources['FrontendBucketPolicy']['Properties']['PolicyDocument']
     policy['Statement'] = [statement for statement in policy['Statement'] if statement['Effect'] == 'Deny']
     events = {}
