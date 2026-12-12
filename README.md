@@ -138,6 +138,8 @@ Lần tích hợp nhánh `release/finalize-aws`, kiểm tra local ngày **12/12/
 
 Các kiểm tra này không gọi Rekognition/SMTP thật. Phiên đăng nhập AWS chính thức đã hết thời gian chờ trước khi xác thực xong; quyền LabRole, stack, CloudFront, SSM và demo AWS vẫn **chưa xác minh**. Không suy ra accuracy hay trạng thái CI từ số test local.
 
+Kiểm tra bổ sung **13/12/2026**: helper deploy trên Windows PowerShell 5.1 đã được sửa và kiểm tra các trường hợp lệnh thành công có stderr, mã thoát lỗi, thiếu executable, che account ID và khôi phục preference. Năm GET không token tới API dùng chung trong `.env.aws` đều trả 401; đây chưa phải bằng chứng bản release đã deploy hay mail/nhận diện hoạt động. Audit vẫn còn bốn moderate và không có bản vá tương thích trong dependency range hiện tại; không ép đổi major PWA.
+
 <details>
 <summary>Lệnh kiểm tra local</summary>
 

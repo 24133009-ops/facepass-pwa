@@ -22,8 +22,18 @@ if (-not (Test-Path -LiteralPath $python)) { $python = 'py'; $pythonPrefix = @('
 $buildImage = 'public.ecr.aws/sam/build-python3.12@sha256:c0f06b647c1945ab5e3709ecc0b503385a0d87155ae6172dc5985e9db9ebbb07'
 
 function Invoke-Checked([string]$File, [string[]]$Arguments) {
-    & $File @Arguments 2>&1 | ForEach-Object { Write-Host ("$_" -replace '\b[0-9]{12}\b','[ACCOUNT]') }
-    if ($LASTEXITCODE -ne 0) { throw "Step failed: $File" }
+    $resolvedFile = (Get-Command $File -CommandType Application -ErrorAction Stop).Source
+    $previousPreference = $ErrorActionPreference
+    try {
+        # Windows PowerShell 5.1 treats native stderr as ErrorRecord objects.
+        # SAM/npm progress on stderr must not abort a successful command.
+        $ErrorActionPreference = 'Continue'
+        & $resolvedFile @Arguments 2>&1 | ForEach-Object { Write-Host ("$_" -replace '\b[0-9]{12}\b','[ACCOUNT]') }
+        $nativeExitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    if ($nativeExitCode -ne 0) { throw "Step failed: $File" }
 }
 
 $dirty = @(git status --porcelain)
