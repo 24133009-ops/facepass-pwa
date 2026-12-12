@@ -294,12 +294,28 @@ def revoke_student_biometrics(class_id, student_id):
         ExpressionAttributeValues={":empty": [], ":none": None, ":now": datetime.now(timezone.utc).isoformat(), ":deleting": "deleting"})
 
 
+def queue_scan(class_id, session_id, manifest, teacher_id):
+    try:
+        sessions_tbl.put_item(Item={"classId": class_id, "sessionId": session_id,
+            "status": "queued", "manifest": manifest, "teacherId": teacher_id,
+            "startedAt": datetime.now(timezone.utc).isoformat(),
+            "expiresAt": int(time.time()) + int(os.environ.get("TEMP_SESSION_RETENTION_DAYS", "1")) * 86400},
+            ConditionExpression="attribute_not_exists(sessionId)")
+        return True
+    except Exception as exc:
+        if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+
+
 def claim_scan(class_id, session_id, manifest):
     try:
         sessions_tbl.put_item(Item={"classId": class_id, "sessionId": session_id,
             "status": "scanning", "manifest": manifest, "startedAt": datetime.now(timezone.utc).isoformat(),
             "expiresAt": int(time.time()) + int(os.environ.get("TEMP_SESSION_RETENTION_DAYS", "1")) * 86400},
-            ConditionExpression="attribute_not_exists(sessionId)")
+            ConditionExpression="attribute_not_exists(sessionId) OR (#s = :queued AND manifest = :manifest AND expiresAt > :now)",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":queued": "queued", ":manifest": manifest, ":now": int(time.time())})
         return True
     except Exception as exc:
         if getattr(exc, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":

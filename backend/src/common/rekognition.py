@@ -222,9 +222,9 @@ def search_face_in_collection(collection_id: str, face_bytes: bytes, threshold: 
             return {
                 "studentId": matched_face.get("ExternalImageId"),
                 "faceId": matched_face.get("FaceId"),
-                "similarity": round(float(similarity), 1),
+                "similarity": float(similarity),
                 "ambiguous": len(ranked) > 1 and similarity - ranked[1]["Similarity"] < settings.ambiguity_margin,
-                "candidates": [{"studentId": match["Face"]["ExternalImageId"], "similarity": round(float(match["Similarity"]), 1)}
+                "candidates": [{"studentId": match["Face"]["ExternalImageId"], "similarity": float(match["Similarity"])}
                                for match in ranked if similarity - match["Similarity"] < settings.ambiguity_margin]
             }
     except Exception as e:

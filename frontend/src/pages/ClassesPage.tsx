@@ -32,6 +32,21 @@ export const ClassesPage: React.FC<ClassesPageProps> = ({ onSelectClass }) => {
     try {
       const data = await apiService.getClasses(token);
       setClasses(data);
+
+      // Backend GET /api/classes does not include studentCount; hydrate counts if missing
+      if (data.some((c) => c.studentCount === undefined)) {
+        const studentResults = await Promise.allSettled(
+          data.map((cls) => apiService.getStudents(token, cls.classId))
+        );
+        setClasses(
+          data.map((cls, index) => {
+            const result = studentResults[index];
+            return result.status === 'fulfilled'
+              ? { ...cls, studentCount: result.value.length }
+              : cls;
+          })
+        );
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Không thể tải danh sách lớp học');
     } finally {

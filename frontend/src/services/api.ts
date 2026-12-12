@@ -16,6 +16,7 @@ const RAW_API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, ''
 const API_BASE_URL = RAW_API_URL ? `${RAW_API_URL}/api` : '/api';
 const COGNITO_REGION = import.meta.env.VITE_COGNITO_REGION || 'ap-southeast-1';
 const COGNITO_CLIENT_ID = import.meta.env.VITE_COGNITO_CLIENT_ID || '';
+const LEGACY_S3 = import.meta.env.VITE_ATTENDANCE_TRANSPORT === 'legacy-s3';
 
 async function request(...args: Parameters<typeof fetch>): Promise<Response> {
   const response = await fetch(...args);
@@ -39,6 +40,7 @@ export interface LoginResult {
 }
 
 export const apiService = {
+  attendancePhotoLimit: (): number => LEGACY_S3 && !IS_MOCK ? 1 : 4,
   isMockMode(): boolean {
     return IS_MOCK;
   },
@@ -501,8 +503,9 @@ export const apiService = {
       if (!student) throw new Error('Không tìm thấy sinh viên trong lớp');
 
       // Generate 2-3 mock biometric face identifiers
-      const newFaceId = `face-biometric-${Date.now().toString(36)}`;
-      student.faceIds = Array.from(new Set([...(student.faceIds || []), newFaceId]));
+      const keys = Array.isArray(s3Key) ? s3Key : [s3Key];
+      const newFaceIds = keys.map((_, index) => `face-biometric-${Date.now().toString(36)}-${index}`);
+      student.faceIds = Array.from(new Set([...(student.faceIds || []), ...newFaceIds]));
       student.consentAt = consentAt;
       student.updatedAt = new Date().toISOString();
 
@@ -578,6 +581,10 @@ export const apiService = {
     photoCount = 1
   ): Promise<ScanResult> {
     if (Array.isArray(s3Key)) photoCount = s3Key.length;
+    if (!IS_MOCK && LEGACY_S3) {
+      if (photoCount > 1) throw new Error('Stack AWS dùng chung hiện chỉ hỗ trợ một ảnh mỗi lượt.');
+      return apiService.waitForAttendanceResult(token, classId, sessionId);
+    }
     if (IS_MOCK) {
       await new Promise((r) => setTimeout(r, 600)); // Simulate Rekognition multi-face processing latency
       const classItem = mockClasses.find((c) => c.classId === classId);
@@ -673,7 +680,23 @@ export const apiService = {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Lỗi quét nhận diện khuôn mặt');
+    if (res.status === 202) return apiService.waitForAttendanceResult(token, classId, data.sessionId);
     return data;
+  },
+
+  async waitForAttendanceResult(token: string, classId: string, sessionId: string): Promise<ScanResult> {
+    const deadline = Date.now() + 150000;
+    while (Date.now() < deadline) {
+      const res = await request(`${API_BASE_URL}/classes/${classId}/attendance/${sessionId}/result`, {
+        headers: { Authorization: `Bearer ${token}` }, cache: 'no-store'
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Không thể tải kết quả nhận diện');
+      if (res.status === 200) return data as ScanResult;
+      if (res.status !== 202) throw new Error('Phản hồi trạng thái nhận diện không hợp lệ');
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+    throw new Error('Lượt quét vẫn đang xử lý. Kiểm tra lịch sử trước khi tạo lượt mới.');
   },
 
   async confirmAttendance(

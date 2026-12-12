@@ -14,7 +14,10 @@
 
 [CmdletBinding()]
 param(
-    [switch]$SkipAws
+    [switch]$SkipAws,
+    [string]$Profile = $env:AWS_PROFILE,
+    [ValidatePattern("^[a-z]{2}(-[a-z0-9]+)+-[0-9]$")]
+    [string]$Region = "ap-southeast-1"
 )
 
 $ErrorActionPreference = "Continue"
@@ -24,6 +27,9 @@ if (-not $ROOT_DIR) { $ROOT_DIR = "C:\dev\facepass-pwa" }
 Set-Location -Path $ROOT_DIR
 
 $hasFail = $false
+$awsArgs = @("--region", $Region, "--no-cli-pager")
+if ($Profile) { $awsArgs += @("--profile", $Profile) }
+$env:AWS_EC2_METADATA_DISABLED = "true"
 
 function Write-Pass([string]$name, [string]$detail) {
     Write-Host "  [PASS] " -ForegroundColor Green -NoNewline
@@ -57,25 +63,17 @@ Write-Host ""
 # ==============================================================================
 Write-Host ">>> [A] Tools & Local Environment Check:" -ForegroundColor Cyan
 
-# 1. Python / py launcher
-$pyCheck = Get-Command py -ErrorAction SilentlyContinue
-if ($pyCheck) {
-    $pyVer = (py -3.14 --version 2>&1)
-    if ($LASTEXITCODE -eq 0) {
-        Write-Pass "Python Launcher (py -3.14)" $pyVer
-    } else {
-        $pyAny = (py --version 2>&1)
-        Write-Pass "Python Launcher (py)" $pyAny
-    }
-} else {
-    $pythonCheck = Get-Command python -ErrorAction SilentlyContinue
-    if ($pythonCheck) {
-        $pyVer = (python --version 2>&1)
-        Write-Pass "Python CLI" $pyVer
-    } else {
-        Write-Fail "Python" "Neither py nor python found in PATH"
-    }
-}
+# Require the Lambda runtime, not an arbitrary installed Python.
+$runtimePython = Join-Path $ROOT_DIR "backend/.runtime-py312/python.exe"
+if (Test-Path -LiteralPath $runtimePython) {
+    $pyVer = (& $runtimePython --version 2>&1)
+    if ($LASTEXITCODE -eq 0 -and "$pyVer" -match '^Python 3\.12\.') { Write-Pass "Python 3.12" "$pyVer" }
+    else { Write-Fail "Python 3.12" "Local runtime is invalid" }
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+    $pyVer = (py -3.12 --version 2>&1)
+    if ($LASTEXITCODE -eq 0 -and "$pyVer" -match '^Python 3\.12\.') { Write-Pass "Python 3.12" "$pyVer" }
+    else { Write-Fail "Python 3.12" "Install Python 3.12 before packaging Lambda" }
+} else { Write-Fail "Python 3.12" "Python 3.12 not found" }
 
 # 2. Node.js
 $nodeCheck = Get-Command node -ErrorAction SilentlyContinue
@@ -139,14 +137,14 @@ if ($SkipAws) {
     Write-Host ">>> [B] AWS IAM Credentials & Region Check:" -ForegroundColor Cyan
 
     # 1. AWS_PROFILE
-    if ($env:AWS_PROFILE) {
-        Write-Pass "AWS_PROFILE variable" "Using profile '$env:AWS_PROFILE'"
+    if ($Profile) {
+        Write-Pass "AWS profile" "Using profile '$Profile'"
     } else {
         Write-Warn "AWS_PROFILE variable" "Not set. Recommended: `$env:AWS_PROFILE = 'facepass'"
     }
 
     # 2. Caller Identity (IAM User check, Masked Account ID)
-    $stsRaw = aws sts get-caller-identity --output json 2>&1
+    $stsRaw = aws sts get-caller-identity @awsArgs --output json 2>&1
     if ($LASTEXITCODE -eq 0) {
         try {
             $sts = $stsRaw | ConvertFrom-Json
@@ -155,35 +153,36 @@ if ($SkipAws) {
             $maskedAcct = "****" + $acct.Substring([Math]::Max(0, $acct.Length - 4))
 
             if ($arn -like "*:root") {
-                Write-Fail "AWS Identity" "ARN is '$arn' (ROOT account)! Dedicated IAM user with MFA is required."
+                Write-Fail "AWS Identity" "Root identity is not accepted for deployment."
             } else {
-                Write-Pass "AWS IAM User" "ARN: $arn (Account: $maskedAcct)"
+                Write-Pass "AWS identity" "Identity authenticated (account suffix: $maskedAcct)"
             }
         } catch {
             Write-Fail "AWS Identity Parse" "Failed to parse JSON from sts get-caller-identity"
         }
     } else {
-        Write-Fail "AWS Authentication" "Failed to authenticate with AWS CLI. Run: aws configure --profile facepass"
+        Write-Fail "AWS Authentication" "Selected profile has no valid session. Authenticate using the official AWS CLI or lab instructions."
     }
 
     # 3. AWS Region check
-    $profileArg = if ($env:AWS_PROFILE) { "--profile $env:AWS_PROFILE" } else { "" }
-    $regionRaw = (aws configure get region $profileArg 2>&1)
+    $profileArgs = @()
+    if ($Profile) { $profileArgs = @("--profile", $Profile) }
+    $regionRaw = (aws configure get region @profileArgs 2>&1)
     if ($regionRaw) {
         $currentRegion = $regionRaw.Trim()
-        if ($currentRegion -eq "ap-southeast-1") {
-            Write-Pass "AWS Region" "Matches required region 'ap-southeast-1' (Singapore)"
+        if ($currentRegion -eq $Region) {
+            Write-Pass "AWS Region" "Matches requested region $Region"
         } else {
-            Write-Fail "AWS Region" "Current region is '$currentRegion' (expected ap-southeast-1)"
+            Write-Warn "AWS Region" "Profile defaults to '$currentRegion'; explicit --region $Region is used for these checks."
         }
     } else {
-        Write-Warn "AWS Region" "Region not detected from profile. Deploy template will prompt for ap-southeast-1."
+        Write-Warn "AWS Region" "Profile has no default; explicit --region $Region is used."
     }
     Write-Host ""
 
     Write-Host ">>> [C] AWS SSM Parameter Store Check (READ-ONLY Metadata):" -ForegroundColor Cyan
     # READ-ONLY check: ONLY calls describe-parameters. NEVER calls get-parameter or --with-decryption!
-    $ssmRaw = aws ssm describe-parameters --parameter-filters "Key=Name,Option=BeginsWith,Values=/facepass/gmail/" --output json 2>&1
+    $ssmRaw = aws ssm describe-parameters @awsArgs --parameter-filters "Key=Name,Option=BeginsWith,Values=/facepass/gmail/" --output json 2>&1
     if ($LASTEXITCODE -eq 0) {
         try {
             $ssmJson = $ssmRaw | ConvertFrom-Json
@@ -248,9 +247,9 @@ $p3 = "aws_sec" + "ret_access_key"
 $p4 = "BEG" + "IN [A-Z ]*PRIVATE KEY"
 $regexPattern = "($p1|$p2|$p3|$p4)"
 
-$leakRaw = git grep -E -I $regexPattern -- ":(exclude)scripts/preflight.ps1" ":(exclude)README.md" 2>&1
+$leakRaw = git grep -l -E -I $regexPattern -- ":(exclude)scripts/preflight.ps1" ":(exclude)README.md" 2>&1
 if ($LASTEXITCODE -eq 0 -and $leakRaw) {
-    Write-Fail "Secret Leak Scanner" "Suspected access key or private key pattern found in tracked files:`n$leakRaw"
+    Write-Fail "Secret Leak Scanner" "Suspected credential pattern; affected filenames only:`n$leakRaw"
 } else {
     Write-Pass "Secret Leak Scanner" "No Access Key or Private Key patterns found in tracked files"
 }
@@ -268,10 +267,10 @@ Write-Host ""
 # Part E: Manual Security Reminders (Developer Checklist)
 # ==============================================================================
 Write-Host ">>> [E] Manual Security Reminders (Developer Checklist):" -ForegroundColor Cyan
-Write-Host "  [i] [ ] Dedicated IAM user has Multi-Factor Authentication (MFA) enabled." -ForegroundColor Yellow
-Write-Host "  [i] [ ] Real alert email is prepared for AlertNotificationEmail budget parameter." -ForegroundColor Yellow
-Write-Host "  [i] [ ] 'Activate IAM Access' is enabled in Billing Information (via root account)." -ForegroundColor Yellow
-Write-Host "  [i] [ ] Remember to set Access Key to Inactive when idle, and Delete when finished." -ForegroundColor Yellow
+Write-Host "  [i] [ ] Confirm the selected account, region, stack and permitted lab services." -ForegroundColor Yellow
+Write-Host "  [i] [ ] Personal account: prepare a budget alert email; budget is not a spending cap." -ForegroundColor Yellow
+Write-Host "  [i] [ ] Learner Lab: verify existing LabRole and remaining lab credit in the lab console." -ForegroundColor Yellow
+Write-Host "  [i] [ ] Use short-lived sessions; never share credentials in chat or commit them." -ForegroundColor Yellow
 Write-Host ""
 
 # ==============================================================================
@@ -283,7 +282,11 @@ if ($hasFail) {
     Write-Host "================================================================================" -ForegroundColor Cyan
     exit 1
 } else {
-    Write-Host "   PREFLIGHT RESULT: ALL CHECKS PASSED! Ready for deployment.                   " -ForegroundColor Green
+    if ($SkipAws) {
+        Write-Host "   PREFLIGHT RESULT: LOCAL CHECKS PASSED; AWS NOT VERIFIED." -ForegroundColor Yellow
+    } else {
+        Write-Host "   PREFLIGHT RESULT: CHECKS PASSED; review the changeset and run AWS smoke tests." -ForegroundColor Green
+    }
     Write-Host "================================================================================" -ForegroundColor Cyan
     exit 0
 }

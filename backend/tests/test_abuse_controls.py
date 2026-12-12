@@ -70,7 +70,7 @@ class TestAttendanceFlags(unittest.TestCase):
     @patch("common.dynamodb.finish_scan")
     @patch("common.dynamodb.claim_scan", return_value=True)
     @patch("common.dynamodb.get_students_by_class", return_value=[{"studentId": "a", "faceIds": ["f"]}])
-    @patch("common.rekognition.search_face_in_collection", return_value={"studentId": "a", "similarity": 98})
+    @patch("common.rekognition.search_face_in_collection", return_value={"studentId": "a", "faceId": "f", "similarity": 98})
     @patch("common.rekognition.detect_and_crop_all_faces")
     def test_duplicate_in_one_photo_flags_and_forces_review(self, detect, search, roster, claim, finish, fail):
         face = {"croppedBytes": b"face", "boundingBox": FACE["BoundingBox"], "confidence": 99}

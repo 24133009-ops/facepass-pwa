@@ -96,7 +96,21 @@ def lambda_handler(event, context):
         # 2. POST Scan Attendance Group Photo
         elif path.endswith("/scan") and http_method == "POST":
             body = json.loads(event.get("body", "{}"))
+            if os.environ.get("ATTENDANCE_ASYNC", "false").lower() == "true":
+                result, status = service.enqueue_scan(body, class_id, class_info, teacher_id,
+                    expected_prefix, s3, bucket_name)
+                return success(result, status)
             return success(service.scan(body, class_id, class_info, expected_prefix, s3, bucket_name, context))
+
+        elif path.endswith("/result") and http_method == "GET" and session_id:
+            session = db.get_session(class_id, session_id)
+            if not session:
+                return error("Không tìm thấy lượt quét thuộc lớp này", 404)
+            if session.get("status") == "scan_failed":
+                return error("Quét nhận diện thất bại; không kết luận sinh viên vắng. Vui lòng chụp lại.", 422)
+            if session.get("scanResult"):
+                return success(session["scanResult"])
+            return success({"sessionId": session_id, "status": session.get("status", "queued")}, 202)
 
         # 3. POST Confirm Attendance & Dispatch Emails via Gmail SMTP
         elif "/confirm" in path and http_method == "POST":

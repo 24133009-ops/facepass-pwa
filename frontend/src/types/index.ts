@@ -63,7 +63,7 @@ export interface UnknownFace {
   } | null;
 }
 
-export type SessionStatus = 'draft' | 'confirmed' | 'scanning' | 'scan_failed' | 'confirming';
+export type SessionStatus = 'draft' | 'confirmed' | 'queued' | 'scanning' | 'scan_failed' | 'confirming';
 
 export interface AttendanceSession {
   sessionId: string;

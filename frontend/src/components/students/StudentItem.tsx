@@ -99,17 +99,6 @@ export const StudentItemCard: React.FC<StudentItemProps> = ({ student, onDelete,
           >
             <Trash2 className="w-4 h-4" />
           </button>
-
-          {/* Purely decorative visual swipe hint on mobile */}
-          <div
-            className="hidden sm:flex flex-col gap-0.5 pl-0.5 text-slate-300 select-none opacity-40 group-hover:opacity-70 transition-opacity"
-            aria-hidden="true"
-            title="Vuốt để xem thao tác"
-          >
-            <div className="w-1 h-1 rounded-full bg-slate-400" />
-            <div className="w-1 h-1 rounded-full bg-slate-400" />
-            <div className="w-1 h-1 rounded-full bg-slate-400" />
-          </div>
         </div>
       </div>
 

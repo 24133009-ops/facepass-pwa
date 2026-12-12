@@ -114,7 +114,9 @@ def lambda_handler(event, context):
             all_faces = list(dict.fromkeys(student.get("faceIds", []) + indexed))
             purged = purge_photos(s3, bucket, keys, log_error, context)
             result = {"message": f"Đã đăng ký {len(keys)} ảnh mẫu", "faceIds": all_faces,
-                      "rawPhotoPurged": purged, "requestDigest": digest}
+                      "rawPhotoPurged": purged, "requestDigest": digest, "registeredCount": len(keys),
+                      "photoResults": [{"photo": index + 1, "registered": True, "rawPhotoPurged": purged}
+                                       for index in range(len(keys))]}
             # An ambiguous DynamoDB write must not trigger deletion of committed vectors.
             committed = True
             db.finish_enrollment(class_id, student_id, operation_id, all_faces, consent, result)

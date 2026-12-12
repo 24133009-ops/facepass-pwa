@@ -10,11 +10,40 @@ from common.recognition_config import settings
 from common.images import read_jpeg
 
 
+def scoped_session_id(class_id, upload_id):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"facepass:{len(class_id)}:{class_id}:{upload_id}"))
+
+
+def enqueue_scan(body, class_id, class_info, teacher_id, prefix, s3, bucket):
+    upload_id = identifier(body.get("sessionId"))
+    session_id = scoped_session_id(class_id, upload_id)
+    keys = image_keys(body, prefix, upload_id, 4, legacy_key=f"{prefix}{upload_id}.jpg")
+    manifest = hashlib.sha256(json.dumps(sorted(keys)).encode()).hexdigest()
+    if not db.queue_scan(class_id, session_id, manifest, teacher_id):
+        previous = db.get_session(class_id, session_id) or {}
+        if previous.get("manifest") != manifest:
+            raise RequestError("Mã buổi học đã dùng cho bộ ảnh khác", 409)
+        if previous.get("scanResult"):
+            return previous["scanResult"], 200
+        if previous.get("status") == "scan_failed":
+            raise RequestError("Lượt quét đã thất bại; vui lòng tạo lượt quét mới", 409)
+        if previous.get("status") != "queued":
+            return {"sessionId": session_id, "status": previous.get("status", "scanning")}, 202
+    safe_teacher = "".join(c if c.isalnum() or c in "-_." else "_" for c in teacher_id)
+    job_key = f"scan-jobs/{safe_teacher}/{class_id}/{upload_id}.json"
+    # Only the API can write job manifests; presigned POSTs only accept JPEG photo keys.
+    # Rewriting a queued manifest is safe and recovers an ambiguous PutObject timeout.
+    s3.put_object(Bucket=bucket, Key=job_key, ContentType="application/json",
+        Body=json.dumps({"classId": class_id, "teacherId": teacher_id, "sessionId": upload_id,
+                         "s3Keys": keys}).encode("utf-8"))
+    return {"sessionId": session_id, "status": "queued"}, 202
+
+
 def scan(body, class_id, class_info, prefix, s3, bucket, context):
     upload_id = identifier(body.get("sessionId"))
     # Attendance's partition key is sessionId alone. Scope it to the class so a
     # caller reusing an upload id in another class can never read its attendance.
-    session_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"facepass:{len(class_id)}:{class_id}:{upload_id}"))
+    session_id = scoped_session_id(class_id, upload_id)
     keys = image_keys(body, prefix, upload_id, 4, legacy_key=f"{prefix}{upload_id}.jpg")
     manifest = hashlib.sha256(json.dumps(sorted(keys)).encode()).hexdigest()
     if not db.claim_scan(class_id, session_id, manifest):
@@ -43,7 +72,7 @@ def scan(body, class_id, class_info, prefix, s3, bucket, context):
                 match = rek.search_face_in_collection(class_info.get("collectionId", f"facepass-{class_id}"),
                                                        face["croppedBytes"], threshold=settings.search)
                 student = roster.get(match["studentId"]) if match else None
-                if student and student.get("faceIds") and not student.get("dataState"):
+                if student and match.get("faceId") in student.get("faceIds", []) and not student.get("dataState"):
                     sid = match["studentId"]
                     reasons = []
                     if sid in photo_matches:

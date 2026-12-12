@@ -47,7 +47,7 @@ class TestScan(HardeningCase):
         self.detect = self.mock("common.rekognition.detect_and_crop_all_faces", return_value=[
             {"croppedBytes": b"face", "boundingBox": {}, "confidence": 99}])
         self.search = self.mock("common.rekognition.search_face_in_collection",
-                               return_value={"studentId": "s1", "similarity": 94})
+                               return_value={"studentId": "s1", "faceId": "f1", "similarity": 94})
         self.s3 = MagicMock()
         self.s3.get_object.side_effect = lambda **kwargs: {"ContentType": "image/jpeg", "Body": io.BytesIO(JPEG)}
         self.keys = ["attendance/t/c/op/0.jpg", "attendance/t/c/op/1.jpg"]
@@ -57,7 +57,7 @@ class TestScan(HardeningCase):
         return attendance.scan(self.body, "c", {}, "attendance/t/c/", self.s3, "bucket", context)
 
     def test_all_photos_processed_and_highest_similarity_retained(self):
-        self.search.side_effect = [{"studentId": "s1", "similarity": 84}, {"studentId": "s1", "similarity": 97}]
+        self.search.side_effect = [{"studentId": "s1", "faceId": "f1", "similarity": 84}, {"studentId": "s1", "faceId": "f1", "similarity": 97}]
         result = self.scan()
         self.assertEqual(self.detect.call_count, 2)
         self.assertEqual(result["photoCount"], 2)

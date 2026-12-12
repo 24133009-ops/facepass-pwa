@@ -34,7 +34,7 @@ class TestPrivacyInfra(unittest.TestCase):
 
     def test_all_lambda_log_groups_have_retention(self):
         logs = [r for r in self.resources.values() if r["Type"] == "AWS::Logs::LogGroup"]
-        self.assertEqual(len(logs), 4)
+        self.assertEqual(len(logs), 5)
         self.assertTrue(all("RetentionInDays" in resource["Properties"] for resource in logs))
 
     def test_csp_blocks_scripts_and_frames_but_allows_pwa_requirements(self):

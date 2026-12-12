@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  FacePass PWA - Production-grade Serverless Attendance System
+  FacePass PWA - Serverless Attendance System
   Region: ap-southeast-1 | Runtime: Python 3.12
   Architecture: SAM, HTTP API, Lambda, Rekognition, DynamoDB, S3, Cognito, CloudFront, SSM Parameter Store (Gmail SMTP)
 
@@ -13,11 +13,22 @@ Parameters:
     Description: Deployment environment stage.
   AlertNotificationEmail:
     Type: String
+    Default: ''
     Description: Email address to receive AWS Budgets threshold alerts (Informational only, will not stop services).
   BudgetLimitUSD:
     Type: Number
     Default: 5
     Description: Monthly budget limit in USD.
+  ReleaseCommit:
+    Type: String
+    Default: unknown
+    AllowedPattern: '^unknown$|^[0-9a-f]{40}$'
+    Description: Source commit used for this release, for smoke-test traceability.
+  EnableBudget:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Set false in restricted Learner Lab accounts; this does not stop service charges.
   RawPhotoRetentionDays:
     Type: Number
     Default: 1
@@ -53,6 +64,7 @@ Globals:
     Environment:
       Variables:
         STAGE: !Ref Stage
+        RELEASE_COMMIT: !Ref ReleaseCommit
         CLASSES_TABLE: !Ref ClassesTable
         STUDENTS_TABLE: !Ref StudentsTable
         SESSIONS_TABLE: !Ref SessionsTable
@@ -64,6 +76,16 @@ Globals:
         LOCAL_ORIGIN: "http://localhost:5173"
         GEOFENCE_RADIUS_METERS: '150'
         TEMP_SESSION_RETENTION_DAYS: !Ref TempSessionRetentionDays
+
+Conditions:
+  CreateBudget: !Equals [!Ref EnableBudget, 'true']
+
+Rules:
+  BudgetNeedsEmail:
+    RuleCondition: !Equals [!Ref EnableBudget, 'true']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref AlertNotificationEmail, '']]
+        AssertDescription: AlertNotificationEmail is required when EnableBudget is true.
 
 Resources:
   # =========================================================================
@@ -234,6 +256,10 @@ Resources:
             Prefix: results/
             Status: Enabled
             ExpirationInDays: !Ref TempResultRetentionDays
+          - Id: ScanJobRetention
+            Prefix: scan-jobs/
+            Status: Enabled
+            ExpirationInDays: !Ref RawPhotoRetentionDays
           - Id: AbortIncompleteUploads
             Status: Enabled
             AbortIncompleteMultipartUpload:
@@ -512,6 +538,9 @@ Resources:
       FunctionName: !Sub "facepass-attendance-${Stage}"
       CodeUri: src/
       Handler: handlers.attendance_handler.lambda_handler
+      Environment:
+        Variables:
+          ATTENDANCE_ASYNC: 'true'
       Layers:
         - !Ref PillowLayer
       Timeout: 25 # Set to 25s (< 30s HTTP API hard cutoff) to avoid uncaught 503 gateway drops
@@ -565,6 +594,12 @@ Resources:
             ApiId: !Ref HttpApiGateway
             Path: /api/classes/{classId}/attendance/scan
             Method: POST
+        GetAttendanceResult:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApiGateway
+            Path: /api/classes/{classId}/attendance/{sessionId}/result
+            Method: GET
         ConfirmAttendance:
           Type: HttpApi
           Properties:
@@ -591,8 +626,60 @@ Resources:
             Method: GET
 
   # =========================================================================
-  # 8. COST GOVERNANCE: AWS Budgets Warning Alarm (Cap at 5 USD)
+  # 8. ASYNCHRONOUS SCAN WORKER AND LOG RETENTION
   # =========================================================================
+  AttendancePhotoFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub facepass-attendance-photo-${Stage}
+      CodeUri: src/
+      Handler: handlers.attendance_photo_handler.lambda_handler
+      Timeout: 120
+      MemorySize: 1024
+      Layers:
+        - !Ref PillowLayer
+      Environment:
+        Variables:
+          PHOTO_BUCKET: !Sub facepass-photos-${AWS::AccountId}-${Stage}
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ClassesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref StudentsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SessionsTable
+        - Statement:
+            - Effect: Allow
+              Action: [s3:GetObject, s3:DeleteObject]
+              Resource:
+                - !Sub arn:${AWS::Partition}:s3:::facepass-photos-${AWS::AccountId}-${Stage}/attendance/*
+                - !Sub arn:${AWS::Partition}:s3:::facepass-photos-${AWS::AccountId}-${Stage}/scan-jobs/*
+            - Effect: Allow
+              Action: rekognition:DetectFaces
+              Resource: '*'
+            - Effect: Allow
+              Action: rekognition:SearchFacesByImage
+              Resource: !Sub arn:${AWS::Partition}:rekognition:${AWS::Region}:${AWS::AccountId}:collection/facepass-*
+      Events:
+        ScanManifestCreated:
+          Type: S3
+          Properties:
+            Bucket: !Ref PhotoStorageBucket
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: scan-jobs/
+                  - Name: suffix
+                    Value: .json
+
+  AttendancePhotoLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/facepass-attendance-photo-${Stage}
+      RetentionInDays: !Ref LambdaLogRetentionDays
+
   ClassesLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -614,8 +701,10 @@ Resources:
       LogGroupName: !Sub /aws/lambda/facepass-attendance-${Stage}
       RetentionInDays: !Ref LambdaLogRetentionDays
 
+  # Budget alerts do not enforce a spending cap.
   MonthlyCostBudget:
     Type: AWS::Budgets::Budget
+    Condition: CreateBudget
     Properties:
       Budget:
         BudgetName: !Sub "facepass-monthly-limit-${Stage}"
@@ -635,6 +724,9 @@ Resources:
               Address: !Ref AlertNotificationEmail
 
 Outputs:
+  ReleaseCommit:
+    Description: Source commit deployed to the backend
+    Value: !Ref ReleaseCommit
   ApiUrl:
     Description: HTTP API Gateway Endpoint Base URL
     Value: !Sub "https://${HttpApiGateway}.execute-api.${AWS::Region}.amazonaws.com"

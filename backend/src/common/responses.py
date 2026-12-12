@@ -23,6 +23,8 @@ def build_response(status_code: int, body: dict, request_origin: str = None) -> 
         "statusCode": status_code,
         "headers": {
             "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+            "X-FacePass-Commit": os.environ.get("RELEASE_COMMIT", "unknown"),
             "Access-Control-Allow-Origin": origin_header,
             "Access-Control-Allow-Headers": "Authorization,Content-Type,X-Amz-Date",
             "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS"

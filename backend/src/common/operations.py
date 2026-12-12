@@ -19,6 +19,8 @@ def identifier(value):
 
 
 def image_keys(body, prefix, operation_id, limit, legacy_key=None):
+    if "s3Keys" in body and "s3Key" in body:
+        raise RequestError("Chỉ được cung cấp một định dạng danh sách ảnh")
     keys = body.get("s3Keys", [body.get("s3Key")])
     if (not isinstance(keys, list) or not 1 <= len(keys) <= limit
             or not all(isinstance(key, str) for key in keys)

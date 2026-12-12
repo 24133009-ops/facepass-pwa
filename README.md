@@ -49,9 +49,13 @@ flowchart LR
     CDN --> Static[S3 frontend private]
     Browser --> Cognito[Cognito User Pool]
     Browser -->|JWT| API[HTTP API Gateway]
-    API --> Lambda[4 Lambda Python 3.12 / x86_64]
+    API --> Lambda[4 Lambda HTTP Python 3.12 / x86_64]
     Browser -->|Presigned POST JPEG| Photos[S3 ảnh tạm private]
     Lambda --> Photos
+    Lambda -->|Manifest sau khi upload đủ ảnh| Jobs[S3 scan-jobs JSON]
+    Jobs --> Worker[Lambda scan thứ 5 / tối đa 120 giây]
+    Worker --> Rek
+    Worker --> DB
     Lambda --> Rek[Rekognition collection theo lớp]
     Lambda --> DB[(DynamoDB: Classes / Students / Attendance / Sessions)]
     Lambda --> SSM[SSM SecureString]
@@ -64,7 +68,9 @@ CloudFront hiện chỉ phục vụ S3, **không proxy `/api`**. Build productio
 
 ```mermaid
 flowchart TD
-    Upload[Upload 1–4 ảnh] --> Detect[DetectFaces / crop thêm 20% / search]
+    Upload[Upload đủ 1–4 ảnh] --> Queue[POST scan / ghi manifest / trả 202]
+    Queue --> Worker[S3 event / claim session có điều kiện]
+    Worker --> Detect[DetectFaces / crop thêm 20% / search]
     Detect -->|AWS lỗi hoặc ảnh không có mặt| Fail[Báo lỗi, không kết luận vắng]
     Detect --> Merge[Gộp identity / đánh dấu nghi vấn]
     Merge --> Review[Giảng viên duyệt ảnh / quyết định present hoặc absent]
@@ -72,6 +78,8 @@ flowchart TD
     Confirm --> Mail[Gửi mail có checkpoint]
     Mail --> History[Lịch sử / retry pending hoặc failed / CSV]
 ```
+
+Frontend poll `GET .../attendance/{sessionId}/result` bằng ID do server trả, không dùng ID upload để confirm. Event S3 chỉ nghe `scan-jobs/*.json`, không quét ngay khi từng JPEG vừa lên; tránh kết luận vắng trước khi đủ batch. Trạng thái `queued/scanning` trả 202, `scan_failed` trả lỗi; không biến lỗi AWS thành danh sách vắng. Nếu tiến trình bị kill/timeout trước checkpoint, lượt quét có thể kẹt và cần kiểm tra vận hành hoặc tạo lượt mới; chưa có cơ chế tự thu hồi scan lease. Xem [worker](backend/src/handlers/attendance_photo_handler.py), [attendance](backend/src/common/attendance.py), [result API](backend/src/handlers/attendance_handler.py).
 
 Ngưỡng mặc định: search 80, present ≥90; match dưới 90 cần review. Sinh viên chưa có mẫu hợp lệ cần điểm danh thủ công. Session confirm được namespace theo lớp/upload ID; dữ liệu tên/email/actor/similarity lấy từ server. Confirm cần đủ roster, không trùng/uncertain; khóa digest giữ nguyên quyết định khi retry. Lưu attendance trước gửi mail; `sent` nghĩa SMTP đã accept, không đảm bảo Inbox. Xem [attendance](backend/src/common/attendance.py), [DynamoDB](backend/src/common/dynamodb.py), [mailer](backend/src/common/mailer.py).
 
@@ -115,6 +123,21 @@ Kết quả được ghi nhận trong đợt hardening **07/12/2026**, không ph
 
 CI GitHub trên commit cuối, deploy AWS bản hardening, headers thực tế, accuracy, latency và chi phí **chưa xác minh**. Badge chỉ phản ánh workflow từ xa sau push. Các test backend cũ vẫn được giữ; các job backend/frontend/infra/security nằm chung trong [ci.yml](.github/workflows/ci.yml).
 
+Lần tích hợp nhánh `release/finalize-aws`, kiểm tra local ngày **12/12/2026** (bảng trên là kết quả lịch sử, không cộng dồn):
+
+| Hạng mục | Kết quả đã chạy lại |
+| --- | --- |
+| Backend, Python 3.12.10 Windows x64 | **151 tests, 19 subtests pass**; chưa đo lại coverage. |
+| Frontend | **28 Vitest tests**, lint, TypeScript và build production pass. |
+| Chrome / Playwright | **3 E2E mock pass**, gồm CSP và không cache API/ảnh. |
+| Hạ tầng | cfn-lint và SAM validate --lint pass cho template gốc lẫn template Learner Lab sinh ra; Ruff pass. |
+| Đóng gói Lambda | SAM build container Linux x86_64 thành công cho layer và cả năm function; image ghim digest trong script deploy. |
+| Cold start artifact | Import từng handler trong năm tiến trình riêng và xử lý JPEG pass trên **Linux Python 3.12.16**, mạng tắt, artifact chỉ đọc. Đây chưa phải invoke Lambda trên AWS. |
+| Dependency frontend | `npm audit --audit-level=high` pass; còn **4 moderate**, không có high/critical trong báo cáo hiện tại. Không dùng `audit fix --force` để đổi major PWA ngoài phạm vi. |
+| Dependency Lambda | `pip-audit` trên toàn bộ requirements đã ghim trong container Linux: không tìm thấy lỗ hổng đã biết. Python embedded Windows thiếu `venv` nên không chạy audit bằng runtime đó. |
+
+Các kiểm tra này không gọi Rekognition/SMTP thật. Phiên đăng nhập AWS chính thức đã hết thời gian chờ trước khi xác thực xong; quyền LabRole, stack, CloudFront, SSM và demo AWS vẫn **chưa xác minh**. Không suy ra accuracy hay trạng thái CI từ số test local.
+
 <details>
 <summary>Lệnh kiểm tra local</summary>
 
@@ -136,7 +159,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m ruff check backend scripts
 .\.venv\Scripts\python.exe -m pytest --cov=backend/src --cov-report=term-missing
 sam validate --lint --template-file backend/template.yaml --region ap-southeast-1
-.\.venv\Scripts\python.exe -m cfnlint backend/template.yaml
+.\.venv\Scripts\cfn-lint.exe backend/template.yaml
 .\.venv\Scripts\python.exe scripts/check_evaluation_files.py
 .\.venv\Scripts\python.exe scripts/check_docs_links.py
 ```
@@ -146,139 +169,88 @@ Dùng các lệnh riêng ở trên hoặc workflow CI để kiểm tra đúng Py
 </details>
 
 <a id="deployment"></a>
-## Deploy AWS cá nhân — ap-southeast-1
+## Deploy AWS — Learner Lab hoặc tài khoản cá nhân
 
 <details>
 <summary>Runbook deploy và checklist nghiệm thu AWS</summary>
 
-Đây là hướng dẫn cho người vận hành, **không phải biên bản đã deploy**. Dùng placeholder riêng, không commit secret/output tài khoản. Các lệnh AWS bên dưới có thể tạo phí hoặc thay đổi tài nguyên; không được chạy trong tác vụ gộp tài liệu này.
+Đây là quy trình, **không phải biên bản đã deploy**. Tại lần tích hợp này chưa xác thực được phiên AWS; chưa có link CloudFront hay kết quả gửi/nhận mail của bản release. Không gửi key/token qua chat, không commit credential. Chỉ chạy lệnh tạo tài nguyên sau khi chọn đúng account/region/stack và kiểm tra ngân sách.
 
-<details>
-<summary>1. Chuẩn bị, đăng nhập, budget và SSM</summary>
+### 1. Chọn môi trường, đăng nhập và chuẩn bị mail
 
-- Cần AWS CLI, SAM CLI, Docker đang chạy, Node/npm; Python/Pillow phải build cho Linux x86_64. Chỉ phát hành sau khi CI Linux xanh trên commit cuối.
-- Template tạo Cognito, HTTP API/JWT/CORS/throttling 10 req/s burst 20, bốn bảng DynamoDB, hai bucket private, CloudFront/OAC/headers, bốn Lambda và Pillow layer, execution roles, log groups, budget. Collection Rekognition do handler tạo khi thêm lớp, không phải resource CloudFormation.
-- Dùng danh tính deploy riêng được cấp quyền, MFA/SSO/phiên ngắn; không root. AdministratorAccess không phải yêu cầu runtime. Kiểm tra Billing/Budgets trước deploy: mặc định template 5 USD/tháng, cảnh báo ACTUAL >80%; **không phải trần chi tiêu**.
-- Gmail riêng và App Password phải chuẩn bị ngoài template. Tạo hai **SSM SecureString** bằng Console tại Singapore: `/facepass/gmail/username` = `<GMAIL_USERNAME>`, `/facepass/gmail/app_password` = `<GMAIL_APP_PASSWORD>`. Kiểm tra quyền KMS/decrypt; không đưa giá trị vào command line/Git.
-- Duyệt consent, thời hạn giữ lịch sử, người xử lý xóa/đối soát và dữ liệu demo trước thu thập thật.
+- Cần AWS CLI, SAM CLI, Docker đang chạy, Python 3.12, Node/npm. Dùng commit sạch đã kiểm thử; CI trên GitHub chỉ chạy sau push, chưa được xác minh cho bản local.
+- **Learner Lab:** khởi động lab, dùng đúng region và quyền mà lab cấp; ví dụ lệnh dưới dùng `us-east-1`, chưa xác minh lab cụ thể cho phép toàn bộ dịch vụ. Cấu hình credential phiên mới trực tiếp vào profile AWS CLI theo AWS Details → AWS CLI, hoặc dùng `aws login` nếu phiên Console hỗ trợ. Không dùng credential đã lộ trong chat.
+- **Cá nhân:** dùng profile riêng và vùng `ap-southeast-1`, bật cảnh báo ngân sách. Budget mặc định 5 USD/tháng, ACTUAL >80%; đây là cảnh báo, không chặn chi tiêu. Không deploy bằng root.
+- Trong Console **đúng region**, tạo hai SSM **SecureString**: `/facepass/gmail/username` = `<GMAIL_USERNAME>` và `/facepass/gmail/app_password` = `<GMAIL_APP_PASSWORD>`. Gmail/App Password phải do chủ tài khoản chuẩn bị; không đưa giá trị vào command line/Git. Metadata tồn tại chưa chứng minh quyền decrypt hay SMTP hoạt động.
+- Chốt consent, người nhận mail demo, chính sách lưu/xóa và dữ liệu có đồng ý trước khi chạy thật.
 
-Chạy từ gốc repo. Nếu dùng IAM Identity Center, cấu hình profile SSO trước rồi đăng nhập:
+Chạy từ gốc repo, thay placeholder trước khi chạy. Kiểm tra account trong cửa sổ riêng, không chia sẻ nguyên kết quả STS:
 
 ```powershell
-$env:AWS_PROFILE = '<AWS_PROFILE>'
-$env:AWS_REGION = 'ap-southeast-1'
-$env:AWS_DEFAULT_REGION = 'ap-southeast-1'
-aws sso login --profile "$env:AWS_PROFILE"
-$identity = aws sts get-caller-identity --profile "$env:AWS_PROFILE" --region ap-southeast-1 --output json | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Không xác minh được danh tính AWS.' }
+$PROFILE = '<AWS_PROFILE>'
+$REGION = 'us-east-1'
+$STACK_NAME = '<STACK_NAME>'
+$identity = aws sts get-caller-identity --profile "$PROFILE" --region "$REGION" --output json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Chưa đăng nhập AWS hợp lệ.' }
 if ($identity.Account -ne '<AWS_ACCOUNT_ID>') { throw 'Sai tài khoản AWS.' }
 if ($identity.Arn -like '*:root') { throw 'Không deploy bằng root.' }
-aws configure get region --profile "$env:AWS_PROFILE"
-aws ssm describe-parameters --profile "$env:AWS_PROFILE" --region ap-southeast-1 --parameter-filters 'Key=Name,Option=BeginsWith,Values=/facepass/gmail/' --query 'Parameters[].{Name:Name,Type:Type}' --output table
-```
-
-Nếu account không dùng SSO, chọn cách đăng nhập đã được quản trị duyệt: `aws login --profile <AWS_PROFILE>` khi CLI hỗ trợ, hoặc cấu hình profile tương tác. Khả năng hỗ trợ trên máy deploy **chưa xác minh**; không ghi access key/root key vào tài liệu. Không chia sẻ nguyên `$identity`.
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\preflight.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\preflight.ps1 -Profile "$PROFILE" -Region "$REGION"
 if ($LASTEXITCODE -ne 0) { throw 'Preflight FAIL; dừng để xử lý.' }
 ```
 
-[Preflight](scripts/preflight.ps1) kiểm tools/Docker/STS/region/SSM metadata/hygiene, chưa chứng minh Lambda/SMTP/CORS. Script có điểm cần đối chiếu khi truyền `profileArg` vào kiểm region; không bỏ FAIL hoặc dùng SkipAws để kết luận AWS pass. Che ARN trong output trước chia sẻ.
+[Preflight](scripts/preflight.ps1) kiểm Python đúng 3.12, tools/Docker/STS/SSM metadata/hygiene bằng profile và region truyền rõ. `-SkipAws` chỉ xác minh local, không phải AWS pass.
 
-</details>
+### 2. Build, rà changeset rồi triển khai
 
-<details>
-<summary>2. Build backend, deploy và lấy outputs</summary>
+[Template gốc](backend/template.yaml) tạo Cognito, HTTP API/JWT/CORS/throttling, bốn bảng DynamoDB, hai bucket private, CloudFront/OAC/security headers, **năm Lambda**, Pillow layer, execution roles, năm log groups và budget có điều kiện. Collection Rekognition được tạo khi thêm lớp, không thuộc CloudFormation.
 
-Không dùng mặc định lab trong samconfig cũ (`us-east-1/dev`, LabRole). Template cá nhân dùng Policies để SAM tạo execution roles; vùng do người deploy chọn. Bucket có AccountId/Stage nhưng không có region; cùng Stage ở nhiều vùng có thể trùng tên. SSM path không có Stage nên có thể dùng chung credential. So với sandbox chỉ xem Git, không merge: `git diff 073e76b -- backend/template.yaml`.
+[Script Lab](scripts/prepare_lab_template.py) sinh template trong `backend/.aws-sam/` được Git ignore: năm function dùng **LabRole có sẵn**, bỏ Policies sinh IAM role, budget mặc định tắt. Không sửa template gốc hoặc ghi account/role ARN vào mã nguồn. Quyền thực tế của LabRole và dịch vụ được lab cho phép **chưa xác minh**. CloudFormation vẫn phải cấp quyền invoke cho S3/API.
 
-Nếu nâng stack cũ có log group tự tạo cùng tên, kiểm tra/import/adopt theo quy trình được duyệt trước deploy; không xóa logs để ép thành công. Nguồn: [template](backend/template.yaml).
-
-```powershell
-$STACK_NAME = '<STACK_NAME>'
-$STAGE = 'prod'
-$BUDGET_EMAIL = '<BUDGET_ALERT_EMAIL>'
-$BUDGET_USD = '<BUDGET_LIMIT_USD>'
-Set-Location backend
-sam validate --lint --template-file .\template.yaml --region ap-southeast-1 --profile "$env:AWS_PROFILE"
-if ($LASTEXITCODE -ne 0) { throw 'SAM validate thất bại.' }
-sam build --use-container --template-file .\template.yaml
-if ($LASTEXITCODE -ne 0) { throw 'Build thất bại; không deploy artifact cũ.' }
-sam deploy --guided --config-env personal --stack-name "$STACK_NAME" --region ap-southeast-1 --profile "$env:AWS_PROFILE" --capabilities CAPABILITY_IAM --parameter-overrides "Stage=$STAGE" "AlertNotificationEmail=$BUDGET_EMAIL" "BudgetLimitUSD=$BUDGET_USD"
-if ($LASTEXITCODE -ne 0) { throw 'Deploy chưa thành công; đọc CloudFormation events.' }
-$stackDescription = aws cloudformation describe-stacks --stack-name "$STACK_NAME" --region ap-southeast-1 --profile "$env:AWS_PROFILE" --output json | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được stack outputs.' }
-$outputs = $stackDescription.Stacks[0].Outputs
-$API_URL = ($outputs | Where-Object OutputKey -eq 'ApiUrl').OutputValue
-$USER_POOL_ID = ($outputs | Where-Object OutputKey -eq 'UserPoolId').OutputValue
-$CLIENT_ID = ($outputs | Where-Object OutputKey -eq 'UserPoolClientId').OutputValue
-$FRONTEND_BUCKET = ($outputs | Where-Object OutputKey -eq 'FrontendBucketName').OutputValue
-$DISTRIBUTION_ID = ($outputs | Where-Object OutputKey -eq 'DistributionId').OutputValue
-$CLOUDFRONT_DOMAIN = ($outputs | Where-Object OutputKey -eq 'CloudFrontDomain').OutputValue
-$PHOTO_BUCKET = ($outputs | Where-Object OutputKey -eq 'PhotoBucketName').OutputValue
-```
-
-Rà changeset, IAM, region/Stage/email/budget; giữ rollback bật. Kiểm tra đủ bảy output đúng account/stack: API URL để build/smoke test; UserPoolId để tạo giảng viên; client ID để build auth; hai bucket để upload/kiểm purge/cleanup; DistributionId để invalidation; CloudFrontDomain để truy cập HTTPS.
-
-Sau deploy đầu, thu hẹp parameter `ApiConnectOrigin` về origin API cụ thể bằng một lần cập nhật stack được rà soát, giữ nguyên các parameter khác. Mặc định hiện còn wildcard endpoint API Gateway Singapore.
-
-</details>
-
-<details>
-<summary>3. Đưa frontend lên S3/CloudFront và tạo giảng viên</summary>
-
-`frontend/.env.production` vẫn mặc định `/api`; phải override trong phiên build, không nối `/api` thêm vào `ApiUrl` vì API client tự nối. Không có client ID sẽ rơi vào auth fallback không có route production.
+[Script triển khai](scripts/deploy.ps1) yêu cầu working tree sạch; kiểm danh tính, preflight và LabRole; validate rồi build container Python 3.12/x86_64 bằng image ghim digest. Mặc định chỉ chuẩn bị changeset; có thể upload artifact tạo phí nhỏ, chưa tạo toàn bộ ứng dụng:
 
 ```powershell
-if ([string]::IsNullOrWhiteSpace($API_URL)) { throw 'Thiếu ApiUrl.' }
-if ([string]::IsNullOrWhiteSpace($CLIENT_ID)) { throw 'Thiếu Cognito client ID.' }
-if ([string]::IsNullOrWhiteSpace($FRONTEND_BUCKET)) { throw 'Thiếu frontend bucket.' }
-if ($FRONTEND_BUCKET -eq $PHOTO_BUCKET) { throw 'Không upload dist vào bucket ảnh.' }
-Set-Location ../frontend
-$env:VITE_USE_MOCK = 'false'
-$env:VITE_API_URL = $API_URL
-$env:VITE_COGNITO_REGION = 'ap-southeast-1'
-$env:VITE_COGNITO_CLIENT_ID = $CLIENT_ID
-npm ci
-if ($LASTEXITCODE -ne 0) { throw 'npm ci thất bại.' }
-npm run build
-if ($LASTEXITCODE -ne 0) { throw 'Build thất bại; không upload dist cũ.' }
-Get-ChildItem -LiteralPath .\dist -File
-aws s3 sync .\dist\ "s3://$FRONTEND_BUCKET/" --delete --region ap-southeast-1 --profile "$env:AWS_PROFILE"
-if ($LASTEXITCODE -ne 0) { throw 'Upload frontend thất bại.' }
-aws s3 cp .\dist\index.html "s3://$FRONTEND_BUCKET/index.html" --content-type "text/html; charset=utf-8" --cache-control "no-cache" --region ap-southeast-1 --profile "$env:AWS_PROFILE"
-if ($LASTEXITCODE -ne 0) { throw 'Upload index thất bại.' }
-aws s3 cp .\dist\sw.js "s3://$FRONTEND_BUCKET/sw.js" --content-type "application/javascript" --cache-control "no-cache" --region ap-southeast-1 --profile "$env:AWS_PROFILE"
-if ($LASTEXITCODE -ne 0) { throw 'Upload service worker thất bại.' }
-aws s3 cp .\dist\manifest.webmanifest "s3://$FRONTEND_BUCKET/manifest.webmanifest" --content-type "application/manifest+json" --cache-control "no-cache" --region ap-southeast-1 --profile "$env:AWS_PROFILE"
-if ($LASTEXITCODE -ne 0) { throw 'Upload manifest thất bại.' }
-aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "/*" --profile "$env:AWS_PROFILE"
-if ($LASTEXITCODE -ne 0) { throw 'Invalidation thất bại.' }
-aws cloudfront wait distribution-deployed --id "$DISTRIBUTION_ID" --profile "$env:AWS_PROFILE"
-curl.exe --head "https://$CLOUDFRONT_DOMAIN/"
-curl.exe --head "https://$CLOUDFRONT_DOMAIN/sw.js"
-curl.exe --head "https://$CLOUDFRONT_DOMAIN/manifest.webmanifest"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Target LearnerLab -Profile "$PROFILE" -Region "$REGION" -StackName "$STACK_NAME" -Stage dev
 ```
 
-`--delete` xóa object đích không còn trong dist: kiểm đúng bucket trước chạy. Đối chiếu tên file với artifact vừa build; response 200 nhưng sw/manifest là HTML có thể là SPA fallback do thiếu file, không phải PWA thành công.
+Rà CloudFormation changeset trong đúng account/region: resource/IAM, thay thế hoặc xóa dữ liệu, tên stack/Stage, budget và các lỗi quyền. Không xóa log groups/dữ liệu để ép deploy. Chỉ thực thi sau khi rà:
 
-Cognito Console tại Singapore → UserPoolId từ output → tạo giảng viên `<TEACHER_EMAIL>`, chỉ xác nhận verified khi đã kiểm email. Gửi mật khẩu tạm qua kênh riêng; PWA phải hoàn tất `NEW_PASSWORD_REQUIRED`. Pool chặn tự sign-up; public app client không có secret. Không dùng CLI đặt permanent password để bỏ qua kiểm thử challenge.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Target LearnerLab -Profile "$PROFILE" -Region "$REGION" -StackName "$STACK_NAME" -Stage dev -Execute
+```
 
-</details>
+Tài khoản cá nhân dùng `-Target Personal -Region ap-southeast-1 -Stage prod -BudgetEmail '<BUDGET_ALERT_EMAIL>'`, trước hết cũng chạy không `-Execute`. Template dùng tên bucket theo AccountId/Stage nhưng không có region: cùng Stage ở hai vùng có thể trùng tên. SSM path không có Stage nên có thể dùng chung mail credential. Không dùng samconfig cũ để đoán môi trường.
 
-<details>
-<summary>4. Checklist nghiệm thu AWS</summary>
+### 3. Frontend công khai, outputs và tài khoản giảng viên
 
-- Đúng URL HTTPS, CSP/HSTS/nosniff/chống iframe; CORS chỉ cho origin dự kiến. Đăng nhập/challenge/logout/reload đúng, hai giảng viên không truy cập lớp nhau (403).
-- Không token phải trả 401 ở đủ **14 route** của [template](backend/template.yaml): GET/POST `/api/classes`; GET `/api/classes/{classId}`; GET/POST `.../students`; DELETE `.../students/{studentId}`; GET `.../students/{studentId}/enrollment-url`; POST `.../students/{studentId}/enroll`; GET `.../attendance/upload-url`; POST `.../attendance/scan`; POST `.../attendance/{sessionId}/confirm`; POST `.../attendance/{sessionId}/retry-email`; GET `.../attendance/sessions`; GET `.../attendance/{sessionId}/export`.
-- Tạo lớp → thêm/import roster → consent → index đủ 2–3 mẫu; kiểm số vector và purge/lifecycle, không chỉ nhìn thông báo UI.
-- Quét 1–4 ảnh có consent; thử ảnh không mặt, người chưa có mẫu, mặt mơ hồ/trùng và lỗi AWS: không kết luận vắng khi dịch vụ lỗi. Dùng sessionId từ **kết quả scan** để confirm, không dùng ID upload tạm.
-- Review đủ roster/cờ; confirm song song/retry cùng payload không reset checkpoint; tên/email người nhận lấy server. Kiểm pending/failed/sent/delivery_unknown, Inbox/Spam thực tế, retry mail riêng và CSV.
-- Cài PWA trên điện thoại, camera/đổi camera/đóng mở, sidebar/chuyển trang, offline chỉ xem tài nguyên tĩnh; API và ảnh không bị SW cache. Thử thu hồi biometric vẫn giữ roster để điểm danh thủ công.
-- Ghi bằng chứng đã che dữ liệu nhạy cảm, request ID, phiên bản deploy và chi phí; thiếu bước nào đánh dấu **chưa xác minh**, không lấy CloudTrail SearchFacesByImage đơn lẻ làm bằng chứng toàn luồng.
+Sau `-Execute`, script đọc outputs, đối chiếu `ReleaseCommit` với Git SHA; build frontend với mock=false, đúng API/client ID/region và transport batch; ghi `_release.json`, sync **chỉ frontend bucket**, đặt cache-control cho index/SW/manifest, invalidation và chờ CloudFront. Script in **Frontend URL** dạng HTTPS; đó mới là link mở web ngoài localhost.
 
-</details>
+CloudFront chỉ phục vụ S3, **không proxy `/api`**. Script override `frontend/.env.production` đang là `/api` bằng `ApiUrl`; API client tự nối `/api`. Không thêm `/api` vào output. `_release.json` chỉ chứa SHA, API URL công khai và thời gian build, không có secret. `--delete` xóa object đích thừa: script kiểm hai bucket khác nhau, vẫn phải chọn đúng stack trước khi chạy.
+
+| Output | Dùng vào việc gì |
+| --- | --- |
+| `ApiUrl` | Build frontend và smoke API. |
+| `UserPoolId` | Tạo tài khoản giảng viên trong Cognito Console. |
+| `UserPoolClientId` | Build đăng nhập Cognito, public client không có secret. |
+| `FrontendBucketName` | Upload dist, tuyệt đối không dùng bucket ảnh. |
+| `PhotoBucketName` | Kiểm purge/lifecycle và dọn ảnh. |
+| `DistributionId`, `CloudFrontDomain` | Invalidation và link HTTPS thật. |
+| `ReleaseCommit` | Đối chiếu nguồn backend với `_release.json` frontend. |
+
+Thu hẹp `ApiConnectOrigin` về origin API cụ thể bằng cập nhật stack được rà soát, giữ nguyên parameter còn lại. Cognito Console tại **region vừa deploy** → `UserPoolId` → tạo `<TEACHER_EMAIL>`, chỉ đánh verified khi đã kiểm email. Gửi mật khẩu tạm qua kênh riêng; kiểm `NEW_PASSWORD_REQUIRED`, không bỏ qua challenge. Pool chặn tự sign-up.
+
+**Chạy máy local với AWS dùng chung của nhóm:** `cd frontend` rồi `npm ci` và `npm run dev:aws`. `.env.aws` chứa cấu hình public của stack nhóm ở Singapore và transport `legacy-s3`: giới hạn **một ảnh/lượt**, đợi S3 worker cũ qua GET result, không gọi POST scan chưa có trên stack đó. Đây vẫn là localhost, không phải deploy công khai và không chứng minh backend mới đã lên AWS. Bản deploy bằng script dùng transport batch 1–4 ảnh, không đổi giao diện đã chốt. Xem [API client](frontend/src/services/api.ts), [scan modal](frontend/src/components/attendance/AttendanceScanModal.tsx).
+
+### 4. Nghiệm thu đúng bản release
+
+[Smoke script](scripts/smoke_aws.py) chỉ GET HTTPS, **14 phép kiểm**: web, headers, SW/manifest không bị SPA fallback, SHA/API khớp và năm GET không token trả 401. Script deploy chạy nó sau upload; báo cáo trong `backend/.aws-sam/aws-smoke.json` (ignored). Smoke pass chưa xác minh đăng nhập, owner isolation, mail hoặc độ chính xác nhận diện.
+
+- Mở URL CloudFront bằng máy/điện thoại khác; đăng nhập/challenge/logout/reload đúng, hai giảng viên không đọc lớp nhau (403). Đối chiếu SHA frontend/backend và CloudFormation outputs.
+- Kiểm JWT trên đủ **15 route** trong [template](backend/template.yaml), gồm GET result mới; không coi năm GET smoke là bao phủ tất cả method.
+- Tạo lớp → thêm/import roster → consent → index đủ 2–3 mẫu; đối chiếu vector/purge, không chỉ nhìn thông báo UI. Kiểm ghi danh lỗi giữa batch và revoke.
+- Scan đủ 1–4 ảnh → POST trả 202 → S3 manifest → queued/scanning/result → review đủ roster/cờ → confirm bằng ID server. Ảnh không mặt, mơ hồ/trùng và lỗi AWS không được tự kết luận vắng. Kiểm event trùng không chạy lại batch.
+- Confirm/retry song song cùng payload không reset checkpoint; dùng recipient server. Xác minh pending/failed/sent/delivery_unknown, gửi lại riêng, Inbox/Spam thực tế và CSV. SMTP accept chưa đồng nghĩa nhận Inbox.
+- Cài PWA/camera trên điện thoại; offline chỉ có tài nguyên tĩnh, API/ảnh không vào SW cache. Không dùng screenshot mock/CloudTrail SearchFacesByImage đơn lẻ làm bằng chứng toàn luồng.
+- Thực nghiệm ảnh đánh giá khác ảnh ghi danh, so một/nhiều ảnh cùng điều kiện và ground truth độc lập; ghi số lượt, lỗi, accuracy theo đúng đơn vị, latency và chi phí thật. Hạng mục thiếu bằng chứng ghi **chưa xác minh**.
 
 </details>
 
@@ -401,7 +373,7 @@ Căn cứ xử lý, nghĩa vụ xuyên biên giới và thời hạn học vụ 
 | Ghi danh mạo danh/race | Kiểm một mặt/chất lượng và search trùng trước index; không kiểm giấy tờ tự động, không có giao dịch xuyên Rekognition/DynamoDB cho hai hồ sơ đăng ký đồng thời. |
 | Replay upload | Key/expiry/lock/digest; URL còn hạn có thể ghi lại cùng key, digest key không phải hash bytes ảnh. |
 | Token, ảnh và audit | Memory/private bucket/headers giảm rủi ro; XSS vẫn có thể đọc memory, quyền sửa bảng vẫn có thể sửa audit. Chưa pentest hay đo spoof attack. |
-| Quy mô/DoS/chi phí | Tối đa 4 ảnh, tổng 60 mặt detect kể cả trùng người, kết quả 300 KB, Lambda 25 giây; vượt giới hạn trả lỗi. Chưa có queue hay benchmark tải; budget chỉ cảnh báo. |
+| Quy mô/DoS/chi phí | Tối đa 4 ảnh, tổng 60 mặt detect kể cả trùng người, kết quả 300 KB; HTTP Lambda 25 giây, worker S3 120 giây. Có manifest/job S3, chưa có SQS/DLQ/benchmark tải hay tự thu hồi scan lease; budget chỉ cảnh báo. |
 | Mail và thao tác bị ngắt | Có khóa/checkpoint; delivery_unknown cần đối soát. Không exactly-once cho SMTP, không worker tự sửa mọi session mắc kẹt. |
 | Xóa/lưu giữ | Purge/lifecycle/TTL có độ trễ và có thể lỗi; lịch sử/CSV/hộp thư cần quy trình riêng. |
 | Deploy và supply chain | Thu hẹp CSP API origin, xử lý log group có sẵn; theo dõi 4 advisory npm moderate, không force-update major chỉ để bỏ cảnh báo. CI từ xa/AWS thật chưa xác minh. |
@@ -425,11 +397,11 @@ Căn cứ xử lý, nghĩa vụ xuyên biên giới và thời hạn học vụ 
 | SSM/SMTP 535 | Tên/vùng/giải mã SSM, App Password, STARTTLS. Credential được cache ở container đang ấm; cập nhật SSM chưa chắc có hiệu lực ngay. |
 | Scan 503, ảnh không mặt hoặc quá giới hạn | Đọc mã lỗi/request ID, xử lý nguyên nhân/chia nhóm. Bản hiện tại propagate lỗi AWS; không biến thành mọi người vắng hoặc gửi mail từ kết quả dở. |
 | 409 / enrollment đang processing/reconcile | Có thể xung đột mặt/operation/khóa; đối soát đúng thao tác trước retry, không mở khóa mù. |
-| 429 / timeout | Throttle 10/20, batch 4 ảnh/60 mặt, Lambda 25 giây; thử lại có kiểm soát, không confirm liên tục. |
+| 429 / timeout | Throttle 10/20, batch 4 ảnh/60 mặt, HTTP 25 giây/worker 120 giây, poll frontend tối đa 150 giây. Kiểm trạng thái trước khi tạo lượt mới, không confirm liên tục. |
 | Mail pending/failed/delivery_unknown | Điểm danh đã chốt không đồng nghĩa mail thành công; retry riêng pending/failed, unknown cần đối soát. |
 | Dashboard/lịch sử lỗi | Xem Network/API/logs và Thử lại; không coi lỗi là danh sách rỗng/số 0 thật. |
 | BucketAlreadyExists / log group AlreadyExists | Kiểm AccountId/Stage/region/stack cũ; adopt/import phù hợp, không xóa tài nguyên chưa rõ chủ sở hữu. |
-| Budget/preflight FAIL | Xem CloudFormation events, Billing/IAM/SCP hoặc cách truyền profileArg khi kiểm region; không bỏ kiểm tra. |
+| Budget/preflight FAIL | Xem profile/region, CloudFormation events và quyền Billing/IAM/SCP; Learner Lab dùng LabRole có sẵn và tắt budget của stack. Không bỏ kiểm tra hoặc dùng SkipAws để kết luận AWS pass. |
 | SW/manifest 200 nhưng là HTML | Kiểm artifact upload, MIME, SPA fallback và invalidation; thử PWA thật trên HTTPS. |
 
 Từ `backend/`, mỗi lệnh tail là một phiên riêng; chỉ chia sẻ log đã che dữ liệu nhạy cảm. Logger giữ event/type/awsErrorCode/awsOperation/origin/requestId, không dùng exception message để chứa secret/PII:
