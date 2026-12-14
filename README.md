@@ -117,12 +117,13 @@ Các kiểm tra AWS trong bảng dưới thực hiện ngày **13/12/2026**, b�
 
 **[Mở FacePass HTTPS trên AWS Lab](https://zrtv8d54vd.execute-api.us-east-1.amazonaws.com)**. Bản này dùng API Gateway/Lambda phục vụ S3 private; không phải CloudFront. Cần tài khoản giảng viên do quản trị cấp. Link phụ thuộc trạng thái Lab và tài nguyên chưa bị dọn/reset.
 
-**Kiểm tra lại ngày 14/12/2026:** HTTPS tới `/` và `/api/classes` đang timeout trong bước TLS; DNS vẫn phân giải được. Phiên CLI Lab trả `ExpiredToken`, nên chưa kiểm tra lại được trạng thái stack. Chưa đủ bằng chứng kết luận tài nguyên bị xóa hay lỗi mã nguồn; phải khởi động Lab, cập nhật credential và chạy lại smoke trước buổi demo. Các kết quả AWS ngày 13/12 bên dưới là bằng chứng lịch sử, không phải bảo đảm link đang hoạt động.
+**Kiểm tra lại ngày 14/12/2026:** từ máy kiểm tra, HTTPS tới `/` và `/api/classes` timeout trong bước TLS; DNS vẫn phân giải được, TLS tới AWS STS hoạt động. Thử địa chỉ lấy qua DNS công khai khác vẫn timeout, chưa xác minh từ mạng khác. Phiên CLI Lab trả `ExpiredToken`, nên chưa kiểm tra lại được trạng thái stack. Chưa đủ bằng chứng kết luận tài nguyên bị xóa hay lỗi mã nguồn; phải khởi động Lab, cập nhật credential và chạy lại smoke trước buổi demo. Các kết quả AWS ngày 13/12 bên dưới là bằng chứng lịch sử, không phải bảo đảm link đang hoạt động.
 
 | Hạng mục | Kết quả thực tế |
 | --- | --- |
 | Backend local, cập nhật 14/12 | Python **3.12.10 Windows x64**: **205 test pass, 1 skip** (Windows không cho tạo symlink), **95 subtest pass**, không lỗi. Coverage **80,61%** (1.118/1.387 dòng); Ruff pass. |
 | Backend Linux, kiểm tra 14/12 | Snapshot commit **`267f6b4`**, Python **3.12.16 Linux x86_64**: **169 test + 55 subtest pass**, coverage **80,53%**; chạy không mạng, source chỉ đọc, credential giả. Đây là bản trước các test nghiệm thu mới. |
+| GitHub Actions, 14/12 | Commit **`0fb5199`**: **4/4 job pass** — backend Python 3.12/coverage ≥80%, frontend lint/typecheck/test/build/E2E, infra ba template và security. [Kết quả CI theo đúng SHA](https://github.com/24133009-ops/facepass-pwa/actions/runs/49240145532). SAM CLI được cài trong venv riêng vì yêu cầu cfn-lint <1.59; cfn-lint độc lập vẫn ghim 1.61.0, hai môi trường đều chạy `pip check`. |
 | Frontend | **28 Vitest test**, lint/typecheck pass trong lần tích hợp; build production cấu hình AWS thật pass. Giao diện nguồn không đổi trong lần deploy Lab. |
 | E2E mock | **3 test pass**: CSP, luồng mock, không cache API/ảnh. Đây không phải số lượt nhận diện thật. |
 | Artifact Lambda | SAM build Linux x86_64 bằng image ghim digest; cả **6 handler** cold-import pass trên Linux Python 3.12.16 với mạng tắt. |
@@ -291,7 +292,7 @@ py -3.12 scripts/prepare_acceptance.py
 Lệnh không ghi đè workspace đã có. Nhóm thực hiện lần lượt:
 
 1. Xin đồng ý của từng người trong ảnh, kể cả người chưa ghi danh dùng làm mẫu âm. Gán ID giả `S001`, `S002`; chụp riêng 2–3 JPEG/người vào `evaluation-data/meeting/enrollment/<ID>/`. Manifest ban đầu có ba ảnh/người; bỏ đường dẫn ảnh thứ ba của `S001` để kiểm trường hợp hai ảnh, giữ `S002` ba ảnh. Mỗi ảnh ghi danh đúng một người, tối đa 5 MiB và 20 megapixel.
-2. Chụp ảnh lớp riêng vào `classroom/01.jpg`…; không dùng lại ảnh ghi danh. Giữ cùng người/điều kiện khi so một ảnh với 2–4 ảnh. Điền `expectedPresent` cho **từng** run trước khi xem AI: ví dụ `["S001"]`, hoặc `[]` nếu thực sự không có ai trong roster. Có thể thêm `expectedUnknownCount` là số người chưa ghi danh kỳ vọng xuất hiện trong kết quả gộp. Không đưa tên/email/mã sinh viên thật vào manifest.
+2. Chụp ảnh lớp riêng vào `classroom/01.jpg`…; không dùng lại ảnh ghi danh. Giữ cùng người/điều kiện khi so một ảnh với 2–4 ảnh. Điền `expectedPresent` cho **từng** run trước khi xem AI: ví dụ `["S001"]`, hoặc `[]` nếu thực sự không có ai trong roster. Có thể thêm `expectedUnknownCount` là số lượt phát hiện mặt chưa ghi danh kỳ vọng trên toàn bộ ảnh; cùng một người lặp ở nhiều ảnh được đếm nhiều lần, đây không phải số người duy nhất. Không đưa tên/email/mã sinh viên thật vào manifest.
 3. Chỉ đổi `consentConfirmed` thành `true` sau khi đã có đồng ý. Chạy kiểm đầu vào offline; bộ chạy kiểm toàn bộ JPEG, đường dẫn và hash chống trùng/rò rỉ ảnh ghi danh sang ảnh điểm danh trước khi mở phiên AWS:
 
 ```powershell
@@ -439,7 +440,7 @@ Căn cứ xử lý, nghĩa vụ xuyên biên giới và thời hạn học vụ 
 | Quy mô/DoS/chi phí | Tối đa 4 ảnh, tổng 60 mặt detect kể cả trùng người, kết quả 300 KB; HTTP Lambda 25 giây, worker S3 120 giây. Có manifest/job S3, chưa có SQS/DLQ/benchmark tải hay tự thu hồi scan lease; budget chỉ cảnh báo. |
 | Mail và thao tác bị ngắt | Có khóa/checkpoint; delivery_unknown cần đối soát. Không exactly-once cho SMTP, không worker tự sửa mọi session mắc kẹt. |
 | Xóa/lưu giữ | Purge/lifecycle/TTL có độ trễ và có thể lỗi; lịch sử/CSV/hộp thư cần quy trình riêng. |
-| Deploy và supply chain | Thu hẹp CSP API origin, xử lý log group có sẵn; theo dõi 4 advisory npm moderate, không force-update major chỉ để bỏ cảnh báo. CI từ xa chưa xác minh; Lab đã có các kiểm tra thật nêu trên, chưa benchmark tải/chi phí hoặc nghiệm thu ảnh lớp thật. |
+| Deploy và supply chain | Thu hẹp CSP API origin, xử lý log group có sẵn; theo dõi 4 advisory npm moderate, không force-update major chỉ để bỏ cảnh báo. CI `0fb5199` đã xanh 4/4 job; Lab có bằng chứng ngày 13/12 nhưng kết nối ngày 14/12 cần kiểm tra lại, chưa benchmark tải/chi phí hoặc nghiệm thu ảnh lớp thật. |
 
 **Lộ trình Liveness, chưa triển khai:** selfie video một người qua Amplify/session backend, không áp trực tiếp ảnh nhóm. Theo [AWS Face Liveness FAQ](https://docs.aws.amazon.com/rekognition/latest/dg/face-liveness-faq.html) (kiểm tra ngày 08/12/2026), danh sách vùng hỗ trợ chưa liệt kê Singapore; phải kiểm tra lại vùng hỗ trợ trước thiết kế. Nếu dùng vùng khác cần consent riêng, đo latency/chi phí, binding user/session, TTL/replay và bucket audit cùng vùng phù hợp. Xem [FAQ](https://docs.aws.amazon.com/rekognition/latest/dg/face-liveness-faq.html) và [luồng AWS](https://docs.aws.amazon.com/rekognition/latest/dg/face-liveness.html). Chưa thêm code/dependency Liveness.
 
@@ -531,7 +532,7 @@ Quản lý/xóa dataset, CSV, thư và credential dành riêng cho demo theo ch�
 | --- | --- | --- |
 | 1 | Vì sao serverless? | Giảm quản trị máy chủ; cold start/quota/chi phí thật cần đo. [Template](backend/template.yaml). |
 | 2 | Runtime có tái lập không? | Python 3.12/x86_64, requirements pin, cold-import bốn handler và CI đúng Python; artifact deploy cần Linux. [Import test](backend/tests/test_handlers_import.py). |
-| 3 | CI đã xanh chưa? | Có kết quả local ở mục kiểm thử; CI từ xa trên commit cuối **chưa xác minh**. [Workflow](.github/workflows/ci.yml). |
+| 3 | CI đã xanh chưa? | Có: commit `0fb5199` xanh cả 4 job ngày 14/12; các commit sau cần đối chiếu lại SHA, không suy từ badge của master. [CI đã xác minh](https://github.com/24133009-ops/facepass-pwa/actions/runs/49240145532), [workflow](.github/workflows/ci.yml). |
 | 4 | Ai tạo giảng viên? | Admin Cognito, public client không secret, có challenge đổi mật khẩu. [API client](frontend/src/services/api.ts). |
 | 5 | Tách quyền giảng viên ra sao? | JWT authorizer + kiểm chủ lớp tại handler, CORS không thay auth. [Auth](backend/src/common/auth.py). |
 | 6 | Token lưu đâu? | React memory, reload/logout mất phiên; vẫn phải chống XSS. [Context](frontend/src/context/AuthContext.tsx). |
