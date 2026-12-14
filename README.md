@@ -113,13 +113,16 @@ Mở URL localhost Vite in ra. Tài khoản **giả** hiển thị trên màn h�
 <a id="testing"></a>
 ## Kiểm thử và tình trạng đã xác minh
 
-Kiểm tra ngày **13/12/2026**, bản ứng dụng trên AWS từ commit **`00093e6`**, stack `facepass-lab-dev`, vùng `us-east-1`. Các commit tài liệu/công cụ kiểm tra tiếp sau không thay đổi mã backend/frontend của bản ứng dụng này.
+Các kiểm tra AWS trong bảng dưới thực hiện ngày **13/12/2026**, bản ứng dụng trên AWS từ commit **`00093e6`**, stack `facepass-lab-dev`, vùng `us-east-1`. Các commit tài liệu/công cụ kiểm tra tiếp sau không thay đổi mã backend/frontend của bản ứng dụng này.
 
 **[Mở FacePass HTTPS trên AWS Lab](https://zrtv8d54vd.execute-api.us-east-1.amazonaws.com)**. Bản này dùng API Gateway/Lambda phục vụ S3 private; không phải CloudFront. Cần tài khoản giảng viên do quản trị cấp. Link phụ thuộc trạng thái Lab và tài nguyên chưa bị dọn/reset.
 
+**Kiểm tra lại ngày 14/12/2026:** HTTPS tới `/` và `/api/classes` đang timeout trong bước TLS; DNS vẫn phân giải được. Phiên CLI Lab trả `ExpiredToken`, nên chưa kiểm tra lại được trạng thái stack. Chưa đủ bằng chứng kết luận tài nguyên bị xóa hay lỗi mã nguồn; phải khởi động Lab, cập nhật credential và chạy lại smoke trước buổi demo. Các kết quả AWS ngày 13/12 bên dưới là bằng chứng lịch sử, không phải bảo đảm link đang hoạt động.
+
 | Hạng mục | Kết quả thực tế |
 | --- | --- |
-| Backend, Python 3.12.10 Windows x64 | **169 test + 55 subtest pass**; chưa đo lại coverage. |
+| Backend local, cập nhật 14/12 | Python **3.12.10 Windows x64**: **205 test pass, 1 skip** (Windows không cho tạo symlink), **95 subtest pass**, không lỗi. Coverage **80,61%** (1.118/1.387 dòng); Ruff pass. |
+| Backend Linux, kiểm tra 14/12 | Snapshot commit **`267f6b4`**, Python **3.12.16 Linux x86_64**: **169 test + 55 subtest pass**, coverage **80,53%**; chạy không mạng, source chỉ đọc, credential giả. Đây là bản trước các test nghiệm thu mới. |
 | Frontend | **28 Vitest test**, lint/typecheck pass trong lần tích hợp; build production cấu hình AWS thật pass. Giao diện nguồn không đổi trong lần deploy Lab. |
 | E2E mock | **3 test pass**: CSP, luồng mock, không cache API/ảnh. Đây không phải số lượt nhận diện thật. |
 | Artifact Lambda | SAM build Linux x86_64 bằng image ghim digest; cả **6 handler** cold-import pass trên Linux Python 3.12.16 với mạng tắt. |
@@ -130,7 +133,7 @@ Kiểm tra ngày **13/12/2026**, bản ứng dụng trên AWS từ commit **`000
 | Mail qua Lambda | **7/7 pass** với session thủ công tổng hợp: SSM SecureString, confirm → Gmail accept, recipient lấy server, confirm lặp giữ checkpoint, retry mail sent bị chặn, CSV có BOM; đã dọn fixture. Người nhận đã xác nhận nhận cả mail Cognito và mail DEMO. [Script](scripts/verify_aws_mail.py). |
 | Dependency | pip check/Ruff pass; pip-audit runtime trong Linux không thấy lỗ hổng đã biết. npm còn **4 moderate, 0 high/critical**; chưa có bản vá trong dependency major tương thích, không ép downgrade PWA. |
 
-**Giới hạn bằng chứng:** ảnh đen chỉ kiểm đường lỗi, fixture mail được seed thủ công và ghi rõ DEMO; chúng không chứng minh nhận đúng khuôn mặt hay luồng ảnh người thật → confirm → mail. Chưa nghiệm thu camera thật trên bản Lab mới, index 2–3 ảnh người thật, gộp 1–4 ảnh lớp thật hoặc accuracy/latency/chi phí thực nghiệm. CI GitHub trên commit mới nhất chưa xác minh vì chưa push. Kết quả lịch sử 07/12 là 129 test backend + 10 subtest và coverage 79%; không dùng coverage cũ làm coverage hiện tại.
+**Giới hạn bằng chứng:** ảnh đen chỉ kiểm đường lỗi, fixture mail được seed thủ công và ghi rõ DEMO; chúng không chứng minh nhận đúng khuôn mặt hay luồng ảnh người thật → confirm → mail. Chưa nghiệm thu camera thật trên bản Lab mới, index 2–3 ảnh người thật, gộp 1–4 ảnh lớp thật hoặc accuracy/latency/chi phí thực nghiệm. Bộ chạy và checklist cho nhóm đã được chuẩn bị, chưa có bộ ảnh thật để thực thi. CI GitHub trên commit mới nhất cần xem kết quả theo đúng SHA; workflow yêu cầu coverage backend tối thiểu 80%. Kết quả lịch sử 07/12 là 129 test backend + 10 subtest và coverage 79%; không dùng coverage cũ làm coverage hiện tại.
 
 Các báo cáo JSON và screenshot kiểm tra nằm trong `backend/.aws-sam/` được Git ignore (`aws-smoke.json`, `flow-check.json`, `mail-check.json`, `browser-check.json`, `browser-auth-check.json`); không commit token/password/CSV chứa email hay ảnh sinh trắc. Các test backend cũ được giữ; workflow ở [ci.yml](.github/workflows/ci.yml).
 
@@ -189,7 +192,7 @@ Dùng các lệnh riêng ở trên hoặc workflow CI để kiểm tra đúng Py
 
 ### 1. Chọn môi trường, đăng nhập và chuẩn bị mail
 
-- Cần AWS CLI, SAM CLI, Docker đang chạy, Python 3.12, Node/npm. Dùng commit sạch đã kiểm thử; CI trên GitHub chỉ chạy sau push, chưa được xác minh cho bản local.
+- Cần AWS CLI, SAM CLI, Docker đang chạy, Python 3.12, Node/npm. Dùng commit sạch đã kiểm thử; đối chiếu SHA với kết quả CI GitHub trước khi deploy.
 - **Learner Lab:** khởi động lab, dùng đúng region và quyền mà lab cấp; ví dụ lệnh dưới dùng `us-east-1`, chưa xác minh lab cụ thể cho phép toàn bộ dịch vụ. Cấu hình credential phiên mới trực tiếp vào profile AWS CLI theo AWS Details → AWS CLI, hoặc dùng `aws login` nếu phiên Console hỗ trợ. Không dùng credential đã lộ trong chat.
 - **Cá nhân:** dùng profile riêng và vùng `ap-southeast-1`, bật cảnh báo ngân sách. Budget mặc định 5 USD/tháng, ACTUAL >80%; đây là cảnh báo, không chặn chi tiêu. Không deploy bằng root.
 - Trong Console **đúng region**, tạo hai SSM **SecureString**: `/facepass/gmail/username` = `<GMAIL_USERNAME>` và `/facepass/gmail/app_password` = `<GMAIL_APP_PASSWORD>`. Gmail/App Password phải do chủ tài khoản chuẩn bị; không đưa giá trị vào command line/Git. Metadata tồn tại chưa chứng minh quyền decrypt hay SMTP hoạt động.
@@ -277,6 +280,48 @@ Thu hẹp `ApiConnectOrigin` về origin API cụ thể bằng cập nhật stac
 **Chưa đo trên lớp thật.** Không dùng số test, similarity hay số liệu mock làm accuracy. So sánh một ảnh/nhiều ảnh trên cùng người, điều kiện và ground truth; chốt tiêu chí nghiệm thu trước khi xem kết quả. Công cụ nhận diện theo từng mặt và công cụ điểm danh theo từng sinh viên/lượt có đơn vị đo khác nhau, không trộn số liệu.
 
 <details>
+<summary>Bộ chạy nghiệm thu qua ứng dụng và checklist buổi họp</summary>
+
+[Bộ chuẩn bị](scripts/prepare_acceptance.py) chỉ tạo cấu trúc thư mục, manifest và **19 ca kiểm thử đều `NOT_RUN`**, không tạo ảnh, consent hay kết quả đạt. Workspace đã chuẩn bị trên máy nằm ở `evaluation-data/meeting/acceptance.json` và `evaluation-results/meeting/meeting-checklist.csv`; cả hai nằm ngoài Git. Để chuẩn bị trên máy khác, chạy từ gốc repo:
+
+```powershell
+py -3.12 scripts/prepare_acceptance.py
+```
+
+Lệnh không ghi đè workspace đã có. Nhóm thực hiện lần lượt:
+
+1. Xin đồng ý của từng người trong ảnh, kể cả người chưa ghi danh dùng làm mẫu âm. Gán ID giả `S001`, `S002`; chụp riêng 2–3 JPEG/người vào `evaluation-data/meeting/enrollment/<ID>/`. Manifest ban đầu có ba ảnh/người; bỏ đường dẫn ảnh thứ ba của `S001` để kiểm trường hợp hai ảnh, giữ `S002` ba ảnh. Mỗi ảnh ghi danh đúng một người, tối đa 5 MiB và 20 megapixel.
+2. Chụp ảnh lớp riêng vào `classroom/01.jpg`…; không dùng lại ảnh ghi danh. Giữ cùng người/điều kiện khi so một ảnh với 2–4 ảnh. Điền `expectedPresent` cho **từng** run trước khi xem AI: ví dụ `["S001"]`, hoặc `[]` nếu thực sự không có ai trong roster. Có thể thêm `expectedUnknownCount` là số người chưa ghi danh kỳ vọng xuất hiện trong kết quả gộp. Không đưa tên/email/mã sinh viên thật vào manifest.
+3. Chỉ đổi `consentConfirmed` thành `true` sau khi đã có đồng ý. Chạy kiểm đầu vào offline; bộ chạy kiểm toàn bộ JPEG, đường dẫn và hash chống trùng/rò rỉ ảnh ghi danh sang ảnh điểm danh trước khi mở phiên AWS:
+
+```powershell
+py -3.12 scripts/verify_aws_recognition.py --validate-only --data-dir evaluation-data/meeting
+```
+
+Manifest mặc định cố ý để consent `false` và ground truth chưa điền; lệnh phải từ chối cho tới khi nhóm hoàn tất đầu vào. Lượt kiểm chuẩn bị ngày 14/12 đã từ chối đúng vì chưa có consent; không gọi AWS.
+
+4. Khởi động Learner Lab, lưu credential mới vào profile `default`, xác nhận tài khoản và chạy lại smoke ở mục kiểm thử. Sau đó chạy [nghiệm thu qua API ứng dụng](scripts/verify_aws_recognition.py):
+
+```powershell
+py -3.12 scripts/verify_aws_recognition.py --allow-aws --profile default --region us-east-1 --stack-name facepass-lab-dev --data-dir evaluation-data/meeting
+```
+
+Bộ chạy tạo user QA/lớp/roster riêng, thực hiện Cognito challenge, upload từng ảnh và gọi API enroll/scan/result thật; kiểm số mẫu đã index và purge ảnh ghi danh. Mặc định không confirm/gửi mail. Để thử thêm confirm, mail DEMO và kiểm BOM của CSV, dùng **hộp thư thử đã đồng ý**:
+
+```powershell
+py -3.12 scripts/verify_aws_recognition.py --allow-aws --profile default --region us-east-1 --stack-name facepass-lab-dev --data-dir evaluation-data/meeting --confirm --recipient '<EMAIL_TEST_OWNED>' --export-csv
+```
+
+Chỉ tự confirm khi dự đoán khớp ground truth, không có `uncertain` hay cờ cần duyệt. Trường hợp cần người duyệt được ghi rõ và bỏ qua confirm; phải thử thao tác review bằng UI riêng, không giả quyết định của giảng viên. `sent` vẫn cần người nhận kiểm Inbox/Spam. CSV chứa email không được lưu vào báo cáo.
+
+5. Đọc `report.json`, `observations.csv` và journal trong thư mục mới `evaluation-results/app-acceptance-<ID>/`. Quan sát được lưu **trước review**; lỗi không biến thành vắng. `attempt_count` chỉ gồm lượt đã thực sự thử, `not_attempted_count` ghi lượt chưa chạy; `success_rate` dùng mẫu số lượt đã thử, `planned_completion_rate` dùng tổng lượt kế hoạch. Latency tính từ POST scan tới kết quả terminal, gồm polling, không gồm upload. Bộ chạy dùng một IdToken cho cả suite, chưa tự refresh; lượt dài vượt hạn token sẽ ghi lỗi HTTP thay vì giả kết quả, nên chia bộ thử lớn thành các suite ngắn. Bộ chạy cố dọn đúng tài nguyên QA của lượt; nếu `cleanup_pending`, phải đối soát job/mail đang chạy trước khi dọn hoặc thử lại; chưa có lệnh tự resume cleanup. Không xóa collection/lớp thật để làm sạch báo cáo.
+6. Điền `observed`, `evidence`, `time`, trạng thái thực tế cho 19 ca trong checklist; lỗi/ca chưa chạy giữ nguyên và ghi lý do. Camera điện thoại, review tay, thu hồi consent, owner và PWA/offline cần bằng chứng riêng; runner không bao phủ toàn bộ checklist. Thu hồi sinh trắc hiện có qua `DELETE /api/classes/{classId}/students/{studentId}?biometricsOnly=true` của [students handler](backend/src/handlers/students_handler.py), không mặc định có nút UI riêng.
+
+`workflowPassed` chỉ báo luồng kỹ thuật của lượt chạy; không phải điểm đồ án hay xác nhận accuracy đạt yêu cầu. Nhóm vẫn phải chốt ngưỡng, báo dữ liệu thật, kiểm review và nghiệm thu trên bản deploy. Không commit ảnh/manifest/báo cáo riêng tư.
+
+</details>
+
+<details>
 <summary>Dataset, lệnh chạy và cách đọc chỉ số</summary>
 
 Đề xuất ít nhất 10 người tự nguyện đã ghi danh, 5 người chưa ghi danh làm mẫu âm, 3 lượt mỗi điều kiện sáng/ngược sáng, gần/xa, chính diện/nghiêng, kính/khẩu trang. Đây là kế hoạch, không phải quy mô đã chạy; báo đúng số người/lượt thực tế. Ảnh đánh giá khác ảnh ghi danh. Người độc lập gắn ground truth trước xem dự đoán, đánh dấu mọi mặt kể cả mặt khó; ID giả, bbox chuẩn hóa 0..1. Dữ liệu thật lưu ngoài Git:
@@ -302,6 +347,7 @@ Tự kiểm offline, không cần credential:
 ```powershell
 New-Item -ItemType Directory -Path evaluation-results -Force
 py -3.12 scripts/evaluate_recognition.py --mock --output evaluation-results/mock.json
+py -3.12 scripts/evaluate_recognition.py --validate-only --data-dir evaluation-data --output evaluation-results/validation.json
 ```
 
 Chỉ người vận hành tự chạy AWS sau khi có consent, ngân sách và profile riêng:
@@ -310,13 +356,13 @@ Chỉ người vận hành tự chạy AWS sau khi có consent, ngân sách và 
 py -3.12 scripts/evaluate_recognition.py --data-dir evaluation-data --allow-aws --profile facepass --region ap-southeast-1 --output evaluation-results/report.json
 ```
 
-Chế độ thật tạo collection tạm riêng và cố xóa trong finally; bị kill/cleanup lỗi phải dọn đúng collection, không đụng collection production. Lỗi dịch vụ làm experiment thất bại, không tính thành dự đoán âm. **Trong hardening chỉ chạy mock.**
+Đây là thực nghiệm Rekognition độc lập, không thay thế bộ nghiệm thu qua API ứng dụng ở trên. Chế độ thật kiểm JPEG/hash/split trước AWS, tạo collection tạm riêng và cố xóa trong finally; journal ghi collection/status/cleanup. Bị kill/cleanup lỗi phải đối soát đúng collection, không đụng collection production. Lỗi dịch vụ làm experiment thất bại, không tính thành dự đoán âm. **Chưa chạy thực nghiệm bằng ảnh người thật.**
 
 | Đo theo mặt trước review | Cách tính |
 | --- | --- |
 | Ghép với ground truth | IoU ≥0.5, một-một; detector bỏ sót vẫn tính FN. |
 | Precision / recall | TP đúng identity vượt ngưỡng; FP nhận sai/người chưa ghi danh; FN không nhận đúng người đã ghi danh. Sai identity tính cả FP và FN. |
-| FAR / FRR | FAR: người chưa ghi danh bị accept. FRR: người đã ghi danh không được accept; sai identity được ghi FP+FN, không gộp vào FRR của script. |
+| FAR / FRR | FAR: tỷ lệ mẫu âm có ground truth bị accept; detection không ghép được nhãn vẫn tính FP nếu accept nhưng không được pha loãng mẫu số FAR. FRR: người đã ghi danh không được accept; sai identity được ghi FP+FN, không gộp vào FRR của script. |
 | Threshold sweep | 70–99 trên similarity đã lấy; không gọi AWS lại 30 lần. Mẫu số 0 trả null. |
 
 Ngưỡng mặc định trong [recognition_config.py](backend/src/common/recognition_config.py): FACE_SEARCH=80, FACE_PRESENT=90, FACE_BRIGHTNESS=30, FACE_SHARPNESS=30. Chọn ngưỡng bằng validation, báo trên test độc lập. Dự toán theo số operation và giá vùng hiện hành: script có N DetectFaces + N IndexFaces cho N ảnh enrollment, M DetectFaces cho M ảnh lớp, K SearchFacesByImage cho K mặt detect; cộng vector storage/dịch vụ liên quan. Không điền USD khi chưa xác nhận khối lượng/đơn giá.

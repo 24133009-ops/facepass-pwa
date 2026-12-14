@@ -19,7 +19,34 @@ jobs:
       - run: python -m pip install -r backend/src/requirements.txt -r backend/requirements-dev.txt
       - run: python -m pip check
       - run: python -m ruff check backend scripts
-      - run: python -m pytest --cov=backend/src --cov-report=term-missing --cov-report=xml
+      - run: python -m pytest --cov=backend/src --cov-fail-under=80 --cov-report=term-missing --cov-report=xml --junitxml=backend-test-results.xml
+      - name: Backend verification summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          lines = ["### Backend verification", "", f"Source commit: `{os.environ['GITHUB_SHA']}`", ""]
+          tests = Path("backend-test-results.xml")
+          if tests.is_file():
+              suites = ET.parse(tests).getroot().iter("testsuite")
+              totals = {key: 0 for key in ("tests", "failures", "errors", "skipped")}
+              for suite in suites:
+                  for key in totals:
+                      totals[key] += int(suite.get(key, 0))
+              lines.append("JUnit cases (including subtests): " + ", ".join(f"{key}={value}" for key, value in totals.items()))
+          else:
+              lines.append("JUnit report was not produced; inspect the failed step.")
+          coverage = Path("coverage.xml")
+          if coverage.is_file():
+              measured = float(ET.parse(coverage).getroot().get("line-rate", "0")) * 100
+              lines.append(f"Measured backend line coverage: {measured:.2f}% (required: 80%).")
+          else:
+              lines.append("Coverage was not produced; no coverage result claimed.")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n".join(lines) + "\n")
+          PY
       - run: python scripts/check_evaluation_files.py
       - run: python scripts/check_docs_links.py
   frontend:

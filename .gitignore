@@ -10,6 +10,7 @@
 /evaluation-data/**/*.png
 /evaluation-results/
 /coverage.xml
+/backend-test-results.xml
 /.coverage
 /.ruff_cache/
 /.pytest_cache/
