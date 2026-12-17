@@ -5,6 +5,27 @@
 - **Khu vực triển khai (Region):** `ap-southeast-1` (Singapore)
 - **Kiến trúc Serverless:** AWS SAM, HTTP API Gateway v2, Lambda (Python 3.12), Amazon Rekognition, DynamoDB (On-Demand), S3 (SSE-S3 AES-256), Amazon Cognito User Pool, CloudFront CDN, SSM Parameter Store (Gmail SMTP), React 18, Vite, TypeScript, Tailwind CSS, PWA Service Worker.
 
+### Dùng bản web của nhóm
+
+Mở [FacePass trên HTTPS](https://rt19ekjcc1.execute-api.ap-southeast-1.amazonaws.com/) và đăng nhập bằng tài khoản giảng viên Cognito. Stack `facepass-web-dev` phục vụ React qua Lambda trên HTTP API của `facepass-api-dev`. Ba đường dẫn GET công khai phục vụ trang chủ, tệp PWA và `/assets/{file}`. Các API lớp học và điểm danh dùng JWT. Ảnh được tải thẳng lên S3 bằng biểu mẫu ký sẵn.
+
+### Cập nhật giao diện qua API Gateway và Lambda
+
+Chạy từ thư mục gốc với Python, Node.js và AWS CLI đã đăng nhập đúng tài khoản. `frontend/.env.aws` chứa cấu hình công khai cho API và Cognito của nhóm. Dùng bucket triển khai riêng tư tại Singapore để lưu ZIP.
+
+```powershell
+npm.cmd --prefix frontend ci
+python scripts/package_web.py
+if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+$package = Get-ChildItem build/facepass-web-*.zip | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$bucket = Read-Host 'Tên bucket chứa gói triển khai'
+aws s3 cp $package.FullName "s3://$bucket/$($package.Name)" --region ap-southeast-1
+if ($LASTEXITCODE -ne 0) { throw 'Upload failed' }
+aws cloudformation deploy --region ap-southeast-1 --stack-name facepass-web-dev --template-file backend/web.yaml --capabilities CAPABILITY_IAM --parameter-overrides HttpApiId=rt19ekjcc1 ArtifactBucket=$bucket ArtifactKey=$($package.Name)
+```
+
+Khi triển khai backend mới theo cách này, đặt `FrontendOrigin=http://localhost:5173` ở lần đầu chạy SAM để bỏ qua CloudFront. Sau khi có output `ApiUrl`, cập nhật tham số `FrontendOrigin` thành URL đó (không thêm dấu `/` cuối) để S3 cho phép POST từ trang web. Dùng đúng ID API, vùng và `UserPoolClientId` của stack khi đóng gói. HTTP API cần stage `$default` tự triển khai. Tham số `FrontendOrigin` để trống dành cho quy trình CloudFront bên dưới.
+
 ### Chạy thử Rekognition sau khi clone
 
 Từ thư mục gốc của bản clone, chạy:

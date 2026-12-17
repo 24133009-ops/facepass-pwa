@@ -18,6 +18,15 @@ Parameters:
     Type: Number
     Default: 5
     Description: Monthly budget limit in USD.
+  FrontendOrigin:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^http://localhost:5173$|^https://[a-z0-9]+\.execute-api\.[a-z0-9-]+\.amazonaws\.com$'
+    Description: Leave empty for CloudFront, or use localhost during setup and then the HTTP API origin.
+
+Conditions:
+  UseCloudFront: !Equals [!Ref FrontendOrigin, '']
+  LocalOnly: !Equals [!Ref FrontendOrigin, 'http://localhost:5173']
 
 Globals:
   Function:
@@ -36,7 +45,7 @@ Globals:
         PHOTO_BUCKET: !Ref PhotoStorageBucket
         GMAIL_USER_PARAM: /facepass/gmail/username
         GMAIL_APP_PASSWORD_PARAM: /facepass/gmail/app_password
-        ALLOWED_ORIGIN: !Sub "https://${FrontendDistribution.DomainName}"
+        ALLOWED_ORIGIN: !If [UseCloudFront, !Sub "https://${FrontendDistribution.DomainName}", !Ref FrontendOrigin]
         LOCAL_ORIGIN: "http://localhost:5173"
         GEOFENCE_RADIUS_METERS: '150'
 
@@ -91,7 +100,7 @@ Resources:
       CorsConfiguration:
         AllowOrigins:
           - "http://localhost:5173"
-          - !Sub "https://${FrontendDistribution.DomainName}"
+          - !If [UseCloudFront, !Sub "https://${FrontendDistribution.DomainName}", !Ref AWS::NoValue]
         AllowHeaders:
           - Authorization
           - Content-Type
@@ -206,13 +215,17 @@ Resources:
             AllowedMethods: [POST]
             AllowedOrigins:
               - "http://localhost:5173"
-              - !Sub "https://${FrontendDistribution.DomainName}"
+              - !If
+                - UseCloudFront
+                - !Sub "https://${FrontendDistribution.DomainName}"
+                - !If [LocalOnly, !Ref AWS::NoValue, !Ref FrontendOrigin]
             MaxAge: 3000
 
   # =========================================================================
   # 5. FRONTEND HOSTING: Private S3 Bucket + CloudFront OAC
   # =========================================================================
   FrontendAppBucket:
+    Condition: UseCloudFront
     Type: AWS::S3::Bucket
     Properties:
       BucketName: !Sub "facepass-frontend-${AWS::AccountId}-${Stage}"
@@ -227,6 +240,7 @@ Resources:
         RestrictPublicBuckets: true
 
   CloudFrontOriginAccessControl:
+    Condition: UseCloudFront
     Type: AWS::CloudFront::OriginAccessControl
     Properties:
       OriginAccessControlConfig:
@@ -236,6 +250,7 @@ Resources:
         SigningProtocol: sigv4
 
   FrontendDistribution:
+    Condition: UseCloudFront
     Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
@@ -270,6 +285,7 @@ Resources:
             ErrorCachingMinTTL: 10
 
   FrontendBucketPolicy:
+    Condition: UseCloudFront
     Type: AWS::S3::BucketPolicy
     Properties:
       Bucket: !Ref FrontendAppBucket
@@ -574,12 +590,15 @@ Outputs:
     Description: Cognito App Client ID (no secret)
     Value: !Ref TeacherUserPoolClient
   FrontendBucketName:
+    Condition: UseCloudFront
     Description: S3 Bucket to host Frontend React PWA static assets
     Value: !Ref FrontendAppBucket
   DistributionId:
+    Condition: UseCloudFront
     Description: CloudFront Distribution ID (used for cache invalidation)
     Value: !Ref FrontendDistribution
   CloudFrontDomain:
+    Condition: UseCloudFront
     Description: CloudFront HTTPS Distribution Domain Name
     Value: !GetAtt FrontendDistribution.DomainName
   PhotoBucketName:
