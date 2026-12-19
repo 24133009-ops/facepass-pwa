@@ -27,6 +27,69 @@ from handlers import classes_handler, students_handler, enrollment_handler, atte
 from common import mailer
 from common import dynamodb as db
 
+class TestSesWarnings(unittest.TestCase):
+    @patch.object(mailer, "SENDER", "sender@example.org")
+    @patch.object(mailer.time, "sleep")
+    @patch.object(mailer, "ses")
+    def test_individual_messages_and_rate_limit(self, ses, sleep):
+        from botocore.exceptions import ClientError
+        ses.send_email.side_effect = [
+            ClientError({"Error": {"Code": "Throttling"}}, "SendEmail"),
+            {"MessageId": "ok"}, ClientError({"Error": {"Code": "MessageRejected"}}, "SendEmail")
+        ]
+        send = mailer.send_absence_warning
+        self.assertFalse(send("bad@example.org\nBcc:x@y.net", "A", "1", "C", "07:30")[0])
+        self.assertTrue(send("a@example.org", "An", "1", "Toán", "07:30")[0])
+        self.assertFalse(send("b@example.org", "Bình", "2", "Toán", "07:30")[0])
+        sleep.assert_called_once()
+        self.assertEqual(ses.send_email.call_count, 3)
+        for call, recipient in zip(ses.send_email.call_args_list, ["a", "a", "b"]):
+            self.assertEqual(call.kwargs["Destination"], {"ToAddresses": [recipient + "@example.org"]})
+            self.assertEqual(call.kwargs["Message"]["Body"]["Text"]["Charset"], "UTF-8")
+
+    @patch.object(attendance_handler, "verify_class_ownership", return_value=(True, {"name": "A"}))
+    @patch.object(attendance_handler, "db")
+    @patch.object(mailer, "QUEUE_URL", "test.fifo")
+    @patch.object(mailer, "sqs")
+    def test_queue_absent_only_use_roster_and_block_repeat(self, sqs, repo, owner):
+        repo.get_session.return_value = {"status": "draft"}
+        repo.get_students_by_class.return_value = [
+            {"studentId": key, "email": key + "@example.org"} for key in "abc"]
+        repo.get_session_attendance.return_value = []
+        repo.claim_confirmation.side_effect = [True, False]
+        event = {"requestContext": {"http": {"method": "POST"}}, "rawPath": "/confirm",
+                 "pathParameters": {"classId": "C", "sessionId": "S"},
+                 "body": json.dumps({"records": [
+                     {"studentId": key, "email": "wrong@example.org",
+                      "status": "present" if key == "c" else "absent"} for key in "abc"]})}
+        body = json.loads(attendance_handler.lambda_handler(event, None)["body"])
+        self.assertEqual(body["emailsQueued"], 2)
+        self.assertEqual(body["records"][0]["email"], "a@example.org")
+        self.assertEqual(attendance_handler.lambda_handler(event, None)["statusCode"], 409)
+        self.assertEqual([json.loads(c.kwargs["MessageBody"]) for c in sqs.send_message.call_args_list],
+                         [["C", "S", "a"], ["C", "S", "b"]])
+
+    @patch.object(mailer.time, "sleep")
+    @patch.object(mailer, "send_absence_warning")
+    def test_worker_checkpoints_each_result_and_skips_replay(self, send, sleep):
+        from common import dynamodb
+        with patch.multiple(dynamodb, get_session=MagicMock(return_value={"startedAt": "2026-01-01T00:30:00Z"}),
+                            get_class=MagicMock(return_value={"name": "Toán"}),
+                            get_student=MagicMock(side_effect=lambda c, k: {"email": k+"@example.org"}),
+                            acquire_student_email_lock=MagicMock(return_value=True)), \
+                patch.object(db, "attendance_tbl") as table, \
+                patch.object(db, "update_attendance_email_status") as update:
+            table.get_item.side_effect = [
+                {"Item": {"status": "absent", "emailStatus": status, "email": key+"@example.org"}}
+                for key, status in [("a", "pending"), ("b", "pending"), ("b", "sent")]]
+            send.side_effect = [(False, "rejected"), (True, None)]
+            for key in "abb":
+                mailer.process_queue({"Records": [{"body": json.dumps(["C", "S", key])}]}, None)
+            self.assertEqual([c.args[0] for c in send.call_args_list], ["a@example.org", "b@example.org"])
+            self.assertEqual(send.call_args.args[-1], "07:30 ngày 01/01/2026")
+            self.assertEqual([c.args[2] for c in update.call_args_list], ["failed", "sent"])
+
+
 class TestAllHandlersAndRules(unittest.TestCase):
 
     # =========================================================================
@@ -501,7 +564,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         }
         res = attendance_handler.lambda_handler(event, None)
         self.assertEqual(res["statusCode"], 400)
-        self.assertIn("đã gửi email cảnh báo trước đó", json.loads(res["body"])["error"])
+        self.assertIn("đã được xác nhận", json.loads(res["body"])["error"])
 
     # =========================================================================
     # 6. Presigned POST Constraint Verification (<= 5MB & image/jpeg)
@@ -741,27 +804,23 @@ class TestAllHandlersAndRules(unittest.TestCase):
     @patch("handlers.attendance_handler.db.get_session")
     @patch("handlers.attendance_handler.db.get_students_by_class")
     @patch("handlers.attendance_handler.db.get_session_attendance")
+    @patch("handlers.attendance_handler.db.claim_confirmation", new=lambda *args: True)
     @patch("handlers.attendance_handler.db.save_attendance_batch")
     @patch("handlers.attendance_handler.db.mark_session_confirmed")
     @patch("handlers.attendance_handler.db.update_attendance_email_status")
     @patch("handlers.attendance_handler.db.acquire_student_email_lock")
     @patch("handlers.attendance_handler.mailer.send_absence_warning")
-    @patch("handlers.attendance_handler.mailer.create_smtp_connection")
-    @patch("handlers.attendance_handler.mailer.get_gmail_credentials")
     def test_confirm_attendance_saves_status_per_student_and_resumes_without_duplicate_on_interrupt(
-        self, mock_creds, mock_create_smtp, mock_send, mock_acquire_lock, mock_update, mock_mark_confirmed, mock_save_batch, mock_get_att, mock_get_st, mock_get_sess, mock_verify
+        self, mock_send, mock_acquire_lock, mock_update, mock_mark_confirmed, mock_save_batch, mock_get_att, mock_get_st, mock_get_sess, mock_verify
     ):
-        mock_creds.return_value = ("test@gmail.com", "secret")
         mock_verify.return_value = (True, {"classId": "cls-01", "name": "Cloud Computing"})
         mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01", "status": "draft"}
         mock_get_st.return_value = [
-            {"studentId": "SV01"},
-            {"studentId": "SV02"},
-            {"studentId": "SV03"}
+            {"studentId": "SV01", "email": "SV01@example.com"},
+            {"studentId": "SV02", "email": "SV02@example.com"},
+            {"studentId": "SV03", "email": "SV03@example.com"}
         ]
         mock_get_att.return_value = []
-        mock_smtp = MagicMock()
-        mock_create_smtp.return_value = mock_smtp
         mock_acquire_lock.return_value = True
         mock_send.return_value = (True, None)
 
@@ -816,24 +875,20 @@ class TestAllHandlersAndRules(unittest.TestCase):
     @patch("handlers.attendance_handler.db.get_session")
     @patch("handlers.attendance_handler.db.get_students_by_class")
     @patch("handlers.attendance_handler.db.get_session_attendance")
+    @patch("handlers.attendance_handler.db.claim_confirmation", new=lambda *args: True)
     @patch("handlers.attendance_handler.db.save_attendance_batch")
     @patch("handlers.attendance_handler.db.mark_session_confirmed")
     @patch("handlers.attendance_handler.db.update_attendance_email_status")
     @patch("handlers.attendance_handler.db.acquire_student_email_lock")
     @patch("handlers.attendance_handler.mailer.send_absence_warning")
-    @patch("handlers.attendance_handler.mailer.create_smtp_connection")
-    @patch("handlers.attendance_handler.mailer.get_gmail_credentials")
     def test_confirm_attendance_skips_fresh_processing_and_reclaims_expired_processing(
-        self, mock_creds, mock_create_smtp, mock_send, mock_acquire_lock, mock_update, mock_mark_confirmed, mock_save_batch, mock_get_att, mock_get_st, mock_get_sess, mock_verify
+        self, mock_send, mock_acquire_lock, mock_update, mock_mark_confirmed, mock_save_batch, mock_get_att, mock_get_st, mock_get_sess, mock_verify
     ):
         """Lambda died mid-execution leaving students in 'processing'. Next execution skips fresh processing and reclaims expired lock, sending email exactly once."""
-        mock_creds.return_value = ("test@gmail.com", "secret")
         mock_verify.return_value = (True, {"classId": "cls-01", "name": "Cloud Computing"})
         mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01", "status": "draft"}
-        mock_get_st.return_value = [{"studentId": "SV01"}, {"studentId": "SV02"}, {"studentId": "SV03"}]
+        mock_get_st.return_value = [{"studentId": "SV01", "email": "SV01@example.com"}, {"studentId": "SV02", "email": "SV02@example.com"}, {"studentId": "SV03", "email": "SV03@example.com"}]
         mock_get_att.return_value = []
-        mock_smtp = MagicMock()
-        mock_create_smtp.return_value = mock_smtp
         mock_send.return_value = (True, None)
 
         # acquire_student_email_lock returns False for SV02 (fresh processing lock <120s),
@@ -873,24 +928,20 @@ class TestAllHandlersAndRules(unittest.TestCase):
     @patch("handlers.attendance_handler.db.get_session")
     @patch("handlers.attendance_handler.db.get_students_by_class")
     @patch("handlers.attendance_handler.db.get_session_attendance")
+    @patch("handlers.attendance_handler.db.claim_confirmation", new=lambda *args: True)
     @patch("handlers.attendance_handler.db.save_attendance_batch")
     @patch("handlers.attendance_handler.db.mark_session_confirmed")
     @patch("handlers.attendance_handler.db.update_attendance_email_status")
     @patch("handlers.attendance_handler.db.acquire_student_email_lock")
     @patch("handlers.attendance_handler.mailer.send_absence_warning")
-    @patch("handlers.attendance_handler.mailer.create_smtp_connection")
-    @patch("handlers.attendance_handler.mailer.get_gmail_credentials")
     def test_concurrent_confirm_requests_prevent_duplicate_email_via_condition_expression(
-        self, mock_creds, mock_create_smtp, mock_send, mock_acquire_lock, mock_update, mock_mark_confirmed, mock_save_batch, mock_get_att, mock_get_st, mock_get_sess, mock_verify
+        self, mock_send, mock_acquire_lock, mock_update, mock_mark_confirmed, mock_save_batch, mock_get_att, mock_get_st, mock_get_sess, mock_verify
     ):
         """Tests that two concurrent requests confirming the same session only dispatch email once per student via DynamoDB condition lock."""
-        mock_creds.return_value = ("test@gmail.com", "secret")
         mock_verify.return_value = (True, {"classId": "cls-01", "name": "Cloud Computing"})
         mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01", "status": "draft"}
-        mock_get_st.return_value = [{"studentId": "SV01"}, {"studentId": "SV02"}]
+        mock_get_st.return_value = [{"studentId": "SV01", "email": "SV01@example.com"}, {"studentId": "SV02", "email": "SV02@example.com"}]
         mock_get_att.return_value = []
-        mock_smtp = MagicMock()
-        mock_create_smtp.return_value = mock_smtp
         mock_send.return_value = (True, None)
 
         event = {
@@ -923,24 +974,21 @@ class TestAllHandlersAndRules(unittest.TestCase):
     @patch("handlers.attendance_handler.db.get_session")
     @patch("handlers.attendance_handler.db.get_students_by_class")
     @patch("handlers.attendance_handler.db.get_session_attendance")
+    @patch("handlers.attendance_handler.db.claim_confirmation", new=lambda *args: True)
     @patch("handlers.attendance_handler.db.save_attendance_batch")
     @patch("handlers.attendance_handler.db.mark_session_confirmed")
     @patch("handlers.attendance_handler.db.update_attendance_email_status")
     @patch("handlers.attendance_handler.db.acquire_student_email_lock")
     @patch("handlers.attendance_handler.mailer.send_absence_warning")
-    @patch("handlers.attendance_handler.mailer.create_smtp_connection")
-    @patch("handlers.attendance_handler.mailer.get_gmail_credentials")
-    def test_confirm_attendance_smtp_timeout_records_failed_status(
-        self, mock_creds, mock_create_smtp, mock_send, mock_acquire_lock, mock_update, mock_mark_confirmed, mock_save_batch, mock_get_att, mock_get_st, mock_get_sess, mock_verify
+    def test_confirm_attendance_ses_timeout_records_failed_status(
+        self, mock_send, mock_acquire_lock, mock_update, mock_mark_confirmed, mock_save_batch, mock_get_att, mock_get_st, mock_get_sess, mock_verify
     ):
-        mock_creds.return_value = ("test@gmail.com", "secret")
         mock_verify.return_value = (True, {"classId": "cls-01", "name": "Cloud Computing"})
         mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01", "status": "draft"}
         mock_get_st.return_value = [{"studentId": "SV01", "fullName": "Nguyen Van A", "email": "a@student.edu.vn"}]
         mock_get_att.return_value = []
         mock_acquire_lock.return_value = True
-        mock_create_smtp.return_value = MagicMock()
-        mock_send.return_value = (False, "Lỗi gửi SMTP: The read operation timed out")
+        mock_send.return_value = (False, "Lỗi gửi SES: The read operation timed out")
 
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/confirm",
@@ -960,7 +1008,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
         self.assertEqual(body["emailsFailed"], 1)
 
         # Verify failed status was recorded in DynamoDB with timeout error reason
-        mock_update.assert_called_with("sess-01", "SV01", "failed", "Lỗi gửi SMTP: The read operation timed out", None)
+        mock_update.assert_called_with("sess-01", "SV01", "failed", "Lỗi gửi SES: The read operation timed out", None)
 
     @patch("handlers.attendance_handler.verify_class_ownership")
     @patch("handlers.attendance_handler.db.get_session")
@@ -968,7 +1016,7 @@ class TestAllHandlersAndRules(unittest.TestCase):
     @patch("handlers.attendance_handler.db.acquire_student_email_lock")
     @patch("handlers.attendance_handler.db.update_attendance_email_status")
     @patch("handlers.attendance_handler.mailer.send_absence_warning")
-    def test_retry_email_smtp_connection_failure_records_failed_status(
+    def test_retry_email_ses_connection_failure_records_failed_status(
         self, mock_send, mock_update, mock_acquire_lock, mock_get_att, mock_get_sess, mock_verify
     ):
         mock_verify.return_value = (True, {"classId": "cls-01", "name": "Cloud Computing"})
@@ -977,41 +1025,38 @@ class TestAllHandlersAndRules(unittest.TestCase):
             {"studentId": "SV01", "fullName": "Nguyen Van A", "email": "a@student.edu.vn", "status": "absent", "emailStatus": "failed"}
         ]
         mock_acquire_lock.return_value = True
-        mock_send.return_value = (False, "Không thể kết nối và xác thực với smtp.gmail.com")
+        mock_send.return_value = (False, "SES từ chối thư")
 
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/retry-email",
             "requestContext": {"http": {"method": "POST"}},
             "pathParameters": {"classId": "cls-01", "sessionId": "sess-01"},
-            "body": json.dumps({"studentId": "SV01"})
+            "body": json.dumps({"studentId": "SV01", "email": "SV01@example.com"})
         }
 
         res = attendance_handler.lambda_handler(event, None)
         self.assertEqual(res["statusCode"], 502)
-        mock_update.assert_called_with("sess-01", "SV01", "failed", "Không thể kết nối và xác thực với smtp.gmail.com", None)
+        mock_update.assert_called_with("sess-01", "SV01", "failed", "SES từ chối thư", None)
 
     @patch("handlers.attendance_handler.verify_class_ownership")
     @patch("handlers.attendance_handler.db.get_session")
     @patch("handlers.attendance_handler.db.get_students_by_class")
     @patch("handlers.attendance_handler.db.get_session_attendance")
+    @patch("handlers.attendance_handler.db.claim_confirmation", new=lambda *args: True)
     @patch("handlers.attendance_handler.db.save_attendance_batch")
     @patch("handlers.attendance_handler.db.mark_session_confirmed")
     @patch("handlers.attendance_handler.db.update_attendance_email_status")
     @patch("handlers.attendance_handler.db.acquire_student_email_lock")
     @patch("handlers.attendance_handler.mailer.send_absence_warning")
-    @patch("handlers.attendance_handler.mailer.create_smtp_connection")
-    @patch("handlers.attendance_handler.mailer.get_gmail_credentials")
-    def test_confirm_attendance_when_smtp_fails_saves_attendance_and_marks_failed(
-        self, mock_creds, mock_create_smtp, mock_send, mock_acquire_lock, mock_update, mock_mark_confirmed, mock_save_batch, mock_get_att, mock_get_st, mock_get_sess, mock_verify
+    def test_confirm_attendance_when_ses_fails_saves_attendance_and_marks_failed(
+        self, mock_send, mock_acquire_lock, mock_update, mock_mark_confirmed, mock_save_batch, mock_get_att, mock_get_st, mock_get_sess, mock_verify
     ):
-        mock_creds.return_value = ("test@gmail.com", "secret")
         mock_verify.return_value = (True, {"classId": "cls-01", "name": "Cloud Computing"})
         mock_get_sess.return_value = {"classId": "cls-01", "sessionId": "sess-01", "status": "draft"}
         mock_get_st.return_value = [{"studentId": "SV01", "fullName": "Nguyen Van A", "email": "a@student.edu.vn"}]
         mock_get_att.return_value = []
         mock_acquire_lock.return_value = True
-        mock_create_smtp.return_value = None  # Failed to establish SMTP connection!
-        mock_send.return_value = (False, "Không thể kết nối và xác thực với smtp.gmail.com")
+        mock_send.return_value = (False, "SES từ chối thư")
 
         event = {
             "rawPath": "/api/classes/cls-01/attendance/sess-01/confirm",
@@ -1031,131 +1076,11 @@ class TestAllHandlersAndRules(unittest.TestCase):
         self.assertEqual(body["emailsDispatched"], 0)
         self.assertEqual(body["emailsFailed"], 1)
 
-        # Confirm that attendance was saved in DynamoDB despite SMTP failure
+        # Confirm that attendance was saved in DynamoDB despite SES failure
         mock_save_batch.assert_called_once()
         mock_mark_confirmed.assert_called_once()
         # Verify absent student was marked failed (not left processing)
-        mock_update.assert_called_with("sess-01", "SV01", "failed", "Không thể kết nối và xác thực với smtp.gmail.com", None)
-
-class TestMailerSmtpAndSsm(unittest.TestCase):
-    @patch("common.mailer.ssm")
-    def test_get_gmail_credentials_from_ssm(self, mock_ssm):
-        mailer._cached_gmail_user = None
-        mailer._cached_gmail_password = None
-        mock_ssm.get_parameters.return_value = {
-            "Parameters": [
-                {"Name": "/facepass/gmail/username", "Value": "test@gmail.com"},
-                {"Name": "/facepass/gmail/app_password", "Value": "abcd-efgh-ijkl-mnop"}
-            ]
-        }
-        user, pwd = mailer.get_gmail_credentials()
-        self.assertEqual(user, "test@gmail.com")
-        self.assertEqual(pwd, "abcd-efgh-ijkl-mnop")
-        mock_ssm.get_parameters.assert_called_once()
-
-    @patch("common.mailer.get_gmail_credentials")
-    @patch("smtplib.SMTP")
-    def test_dispatch_batch_absence_emails_reuses_connection(self, mock_smtp_cls, mock_get_creds):
-        mock_get_creds.return_value = ("test@gmail.com", "abcd-efgh-ijkl-mnop")
-        mock_smtp_inst = MagicMock()
-        mock_smtp_cls.return_value = mock_smtp_inst
-
-        absent_list = [
-            {"studentId": "SV01", "fullName": "Nguyen Van A", "email": "a@student.edu.vn"},
-            {"studentId": "SV02", "fullName": "Tran Thi B", "email": "b@student.edu.vn"}
-        ]
-
-        res = mailer.dispatch_batch_absence_emails(absent_list, "IT001", "08:00 07/11/2026")
-        self.assertEqual(res["success"], 2)
-        self.assertEqual(res["failed"], 0)
-
-        mock_smtp_cls.assert_called_once_with("smtp.gmail.com", 587, timeout=10)
-        mock_smtp_inst.starttls.assert_called_once()
-        mock_smtp_inst.login.assert_called_once_with("test@gmail.com", "abcd-efgh-ijkl-mnop")
-        self.assertEqual(mock_smtp_inst.send_message.call_count, 2)
-        mock_smtp_inst.quit.assert_called_once()
-
-    @patch("smtplib.SMTP")
-    def test_create_smtp_connection_timeout_returns_none(self, mock_smtp_cls):
-        mock_smtp_cls.side_effect = TimeoutError("Connection to smtp.gmail.com timed out")
-        conn = mailer.create_smtp_connection("user@gmail.com", "secret")
-        self.assertIsNone(conn)
-
-    @patch("common.mailer.get_gmail_credentials")
-    def test_send_absence_warning_smtp_timeout_returns_failed(self, mock_get_creds):
-        mock_get_creds.return_value = ("test@gmail.com", "secret")
-        mock_server = MagicMock()
-        mock_server.send_message.side_effect = TimeoutError("SMTP read/write timeout")
-
-        ok, err = mailer.send_absence_warning(
-            student_email="student@school.edu.vn",
-            student_name="Nguyen Van A",
-            student_id="SV01",
-            class_name="Cloud Computing",
-            session_time="08:00 07/11/2026",
-            server=mock_server
-        )
-        self.assertFalse(ok)
-        self.assertIn("Lỗi gửi SMTP", err)
-        self.assertIn("timeout", err)
-
-    @patch("common.mailer.get_gmail_credentials")
-    def test_send_absence_warning_malicious_email_rejected(self, mock_get_creds):
-        mock_get_creds.return_value = ("test@gmail.com", "secret")
-        mock_server = MagicMock()
-
-        # Malicious email containing CRLF / header injection characters must be strictly rejected
-        malicious_email = "student@school.edu.vn\r\nBcc: leak@example.com"
-        ok, err = mailer.send_absence_warning(
-            student_email=malicious_email,
-            student_name="Nguyen Van A",
-            student_id="SV01",
-            class_name="Cloud Computing",
-            session_time="08:00 07/11/2026",
-            server=mock_server
-        )
-
-        self.assertFalse(ok)
-        self.assertIn("Email không hợp lệ", err)
-        mock_server.send_message.assert_not_called()
-
-    @patch("common.mailer.get_gmail_credentials")
-    def test_send_absence_warning_valid_email_and_name_with_newlines(self, mock_get_creds):
-        mock_get_creds.return_value = ("test@gmail.com", "secret")
-        mock_server = MagicMock()
-
-        valid_email = "student@school.edu.vn"
-        malicious_class = "Cloud Computing\r\nBcc: evil@hacker.com\r\nSubject: Injected Subject"
-        malicious_student = "Nguyen Van A\r\nCc: spy@example.com"
-
-        ok, err = mailer.send_absence_warning(
-            student_email=valid_email,
-            student_name=malicious_student,
-            student_id="SV01",
-            class_name=malicious_class,
-            session_time="08:00 07/11/2026",
-            server=mock_server
-        )
-
-        self.assertTrue(ok)
-        self.assertIsNone(err)
-        mock_server.send_message.assert_called_once()
-
-        sent_msg = mock_server.send_message.call_args[0][0]
-
-        # 1. Verify no injected headers exist in the message object
-        self.assertIsNone(sent_msg.get("Bcc"))
-        self.assertIsNone(sent_msg.get("Cc"))
-
-        # 2. Verify Subject and To headers have absolutely NO newline or carriage return characters
-        self.assertNotIn("\r", str(sent_msg["Subject"]))
-        self.assertNotIn("\n", str(sent_msg["Subject"]))
-        self.assertNotIn("\r", str(sent_msg["To"]))
-        self.assertNotIn("\n", str(sent_msg["To"]))
-
-        # 3. Verify clean content: newlines in class_name were flattened to spaces
-        self.assertIn("Cloud Computing Bcc: evil@hacker.com Subject: Injected Subject", str(sent_msg["Subject"]))
-        self.assertIn("student@school.edu.vn", str(sent_msg["To"]))
+        mock_update.assert_called_with("sess-01", "SV01", "failed", "SES từ chối thư", None)
 
 class TestLogUtils(unittest.TestCase):
     def test_log_error_omits_pii_and_includes_diagnostics(self):

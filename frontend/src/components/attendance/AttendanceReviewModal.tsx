@@ -105,6 +105,7 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [confirmResult, setConfirmResult] = useState<{
     emailsDispatched: number;
+    emailsQueued: number;
     emailsFailed: number;
     message: string;
   } | null>(null);
@@ -174,6 +175,7 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
 
       setConfirmResult({
         emailsDispatched: res.emailsDispatched,
+        emailsQueued: res.emailsQueued || 0,
         emailsFailed: res.emailsFailed || 0,
         message: res.message
       });
@@ -467,7 +469,9 @@ export const AttendanceReviewModal: React.FC<AttendanceReviewModalProps> = ({
               <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
               <p className="font-bold text-emerald-950 text-sm">Điểm danh đã được khóa thành công!</p>
               <p className="text-xs text-emerald-800">
-                Đã gửi thông báo cảnh báo tới máy chủ mail cho <strong>{confirmResult.emailsDispatched}</strong> sinh viên vắng mặt.
+                {confirmResult.emailsQueued > 0
+                  ? `Đã xếp hàng gửi ${confirmResult.emailsQueued} thư riêng. Xem kết quả trong Lịch sử.`
+                  : `Máy chủ đã nhận ${confirmResult.emailsDispatched} thư cảnh báo.`}
               </p>
               {confirmResult.emailsFailed > 0 && (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2">

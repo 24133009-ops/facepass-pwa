@@ -176,8 +176,30 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
     fetchStudents();
     fetchSessions();
     setActiveTab('history');
-    showToast('Điểm danh đã được xác nhận và thông báo đã gửi tới máy chủ mail');
+    showToast('Đã chốt điểm danh. Xem trạng thái từng email trong Chi tiết.');
   };
+
+  useEffect(() => {
+    if (!token || !isDetailModalOpen || !selectedSessionDetail) return;
+    const { sessionId, records } = selectedSessionDetail;
+    if (!records.some(r => r.status === 'absent' &&
+      (r.emailStatus === 'pending' || r.emailStatus === 'processing'))) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const history = await apiService.getClassSessions(token, classItem.classId);
+        const detail = history.find(item => item.sessionId === sessionId);
+        if (cancelled || !detail) return;
+        setSessions(history);
+        setSelectedSessionDetail(detail);
+      } catch {
+        if (!cancelled) timer = setTimeout(refresh, 10000);
+      }
+    };
+    timer = setTimeout(refresh, 5000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [token, classItem.classId, isDetailModalOpen, selectedSessionDetail]);
 
   const handleSessionUpdated = (updatedSession: SessionHistoryItem) => {
     setSessions((prev) =>

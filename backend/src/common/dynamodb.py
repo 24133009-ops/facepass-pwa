@@ -179,6 +179,25 @@ def mark_session_confirmed(class_id: str, session_id: str, emails_sent_at: Optio
         }
     )
 
+def claim_confirmation(class_id: str, session_id: str) -> bool:
+    # Do not let a concurrent batch overwrite the first request's per-student locks.
+    now = int(time.time())
+    try:
+        sessions_tbl.update_item(
+            Key={"classId": class_id, "sessionId": session_id},
+            UpdateExpression="SET confirmingUntil = :until",
+            ConditionExpression="attribute_exists(classId) AND #st <> :confirmed AND "
+                                "(attribute_not_exists(confirmingUntil) OR confirmingUntil < :now)",
+            ExpressionAttributeNames={"#st": "status"},
+            ExpressionAttributeValues={":confirmed": "confirmed", ":until": now + 60, ":now": now},
+        )
+        return True
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return False
+        raise
+
+
 def save_attendance_batch(session_id: str, records: List[Dict[str, Any]]):
     with attendance_tbl.batch_writer() as batch:
         for r in records:

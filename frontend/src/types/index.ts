@@ -94,6 +94,7 @@ export interface AttendanceConfirmResult {
   message: string;
   sessionStatus: string;
   emailsDispatched: number;
+  emailsQueued?: number;
   emailsFailed: number;
 }
 

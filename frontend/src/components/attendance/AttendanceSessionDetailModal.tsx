@@ -135,7 +135,7 @@ export const AttendanceSessionDetailModal: React.FC<AttendanceSessionDetailModal
   const confirmedSentCount = absentRecords.filter((r) => r.emailStatus === 'sent').length;
   const failedEmailCount = absentRecords.filter((r) => r.emailStatus === 'failed').length;
   const pendingEmailCount = absentRecords.filter(
-    (r) => !r.emailStatus || r.emailStatus === 'pending'
+    (r) => !r.emailStatus || r.emailStatus === 'pending' || r.emailStatus === 'processing'
   ).length;
 
   return (
@@ -201,7 +201,7 @@ export const AttendanceSessionDetailModal: React.FC<AttendanceSessionDetailModal
                 <div className="p-2.5 bg-emerald-50 rounded-xl border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
                   <MailCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span>
-                    Đã gửi thành công tới máy chủ mail cho {confirmedSentCount} sinh viên vắng mặt.
+                    Máy chủ đã tiếp nhận thư cho {confirmedSentCount} sinh viên vắng mặt.
                   </span>
                 </div>
               ) : (
@@ -347,7 +347,7 @@ export const AttendanceSessionDetailModal: React.FC<AttendanceSessionDetailModal
                       {st.emailStatus === 'sent' ? (
                         <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          <span>Đã gửi tới máy chủ mail</span>
+                          <span>Máy chủ đã nhận thư</span>
                           {st.emailSentAt && (
                             <span className="text-[10px] text-emerald-600 font-normal">
                               (

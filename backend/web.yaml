@@ -43,7 +43,7 @@ Resources:
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApiId}/*/GET/*'
 
-  WebIntegration:
+  StaticWebIntegration:
     Type: AWS::ApiGatewayV2::Integration
     Properties:
       ApiId: !Ref HttpApiId
@@ -52,24 +52,24 @@ Resources:
       PayloadFormatVersion: '2.0'
 
   # Only expose the entry point, root-level PWA files and hashed Vite assets.
-  HomeRoute:
+  StaticHomeRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties:
       ApiId: !Ref HttpApiId
       RouteKey: GET /
-      Target: !Sub 'integrations/${WebIntegration}'
-  FileRoute:
+      Target: !Sub 'integrations/${StaticWebIntegration}'
+  StaticFileRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties:
       ApiId: !Ref HttpApiId
       RouteKey: GET /{file}
-      Target: !Sub 'integrations/${WebIntegration}'
-  AssetsRoute:
+      Target: !Sub 'integrations/${StaticWebIntegration}'
+  StaticAssetsRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties:
       ApiId: !Ref HttpApiId
       RouteKey: GET /assets/{file}
-      Target: !Sub 'integrations/${WebIntegration}'
+      Target: !Sub 'integrations/${StaticWebIntegration}'
 
 Outputs:
   Website:

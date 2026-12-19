@@ -3,18 +3,19 @@
 #
 # PURPOSE:
 # Pre-deployment validation of developer environment, AWS IAM credentials,
-# SSM parameters metadata, repository hygiene, and security posture.
+# SES sending status, repository hygiene, and security posture.
 #
 # CRITICAL SECURITY MANDATES:
 # 1. READ-ONLY operations strictly.
-# 2. ZERO secrets printed: Never retrieves SSM values (--with-decryption is forbidden).
+# 2. ZERO secrets printed: Only checks sending status.
 # 3. Masks AWS Account ID (prints only the last 4 digits).
 # 4. Exits with code 1 if any check FAILS, code 0 if all essential checks pass.
 # ==============================================================================
 
 [CmdletBinding()]
 param(
-    [switch]$SkipAws
+    [switch]$SkipAws,
+    [string]$SenderEmail
 )
 
 $ErrorActionPreference = "Continue"
@@ -47,7 +48,7 @@ Write-Host "                  Root directory: $ROOT_DIR                         
 if ($SkipAws) {
     Write-Host "                  Mode: LOCAL ONLY (-SkipAws flag enabled)                      " -ForegroundColor Yellow
 } else {
-    Write-Host "                  Mode: FULL (Local + AWS IAM & SSM Verification)               " -ForegroundColor Cyan
+    Write-Host "                  Mode: FULL (Local + AWS IAM & SES Verification)               " -ForegroundColor Cyan
 }
 Write-Host "================================================================================" -ForegroundColor Cyan
 Write-Host ""
@@ -129,10 +130,10 @@ if ($dockerCheck) {
 Write-Host ""
 
 # ==============================================================================
-# Part B & C: AWS IAM Credentials & SSM Parameter Store (Skipped if -SkipAws)
+# Part B & C: AWS IAM Credentials & SES (Skipped if -SkipAws)
 # ==============================================================================
 if ($SkipAws) {
-    Write-Host ">>> [B & C] AWS IAM & SSM Parameter Store: SKIPPED (-SkipAws)" -ForegroundColor Yellow
+    Write-Host ">>> [B & C] AWS IAM & SES: SKIPPED (-SkipAws)" -ForegroundColor Yellow
     Write-Host "    (To run AWS verification, execute: powershell -ExecutionPolicy Bypass -File .\scripts\preflight.ps1)" -ForegroundColor DarkGray
     Write-Host ""
 } else {
@@ -181,42 +182,18 @@ if ($SkipAws) {
     }
     Write-Host ""
 
-    Write-Host ">>> [C] AWS SSM Parameter Store Check (READ-ONLY Metadata):" -ForegroundColor Cyan
-    # READ-ONLY check: ONLY calls describe-parameters. NEVER calls get-parameter or --with-decryption!
-    $ssmRaw = aws ssm describe-parameters --parameter-filters "Key=Name,Option=BeginsWith,Values=/facepass/gmail/" --output json 2>&1
+    $ses = aws sesv2 get-account --region ap-southeast-1 --output json 2>$null
     if ($LASTEXITCODE -eq 0) {
-        try {
-            $ssmJson = $ssmRaw | ConvertFrom-Json
-            $params = $ssmJson.Parameters
-
-            $userParam = $params | Where-Object { $_.Name -eq "/facepass/gmail/username" }
-            $passParam = $params | Where-Object { $_.Name -eq "/facepass/gmail/app_password" }
-
-            if ($userParam) {
-                if ($userParam.Type -eq "SecureString") {
-                    Write-Pass "SSM Username Param" "Found /facepass/gmail/username (Type: SecureString)"
-                } else {
-                    Write-Fail "SSM Username Param" "/facepass/gmail/username has Type '$($userParam.Type)', expected SecureString"
-                }
-            } else {
-                Write-Fail "SSM Username Param" "Missing parameter /facepass/gmail/username in Parameter Store"
-            }
-
-            if ($passParam) {
-                if ($passParam.Type -eq "SecureString") {
-                    Write-Pass "SSM Password Param" "Found /facepass/gmail/app_password (Type: SecureString)"
-                } else {
-                    Write-Fail "SSM Password Param" "/facepass/gmail/app_password has Type '$($passParam.Type)', expected SecureString"
-                }
-            } else {
-                Write-Fail "SSM Password Param" "Missing parameter /facepass/gmail/app_password in Parameter Store"
-            }
-        } catch {
-            Write-Fail "SSM Parse Error" "Failed to parse describe-parameters JSON output"
-        }
-    } else {
-        Write-Fail "SSM Parameter Store" "Failed to connect to AWS SSM Parameter Store in this region."
-    }
+        $account = $ses | ConvertFrom-Json
+        if ($account.SendingEnabled) { Write-Pass "SES" "Sending enabled" }
+        else { Write-Fail "SES" "Sending disabled" }
+        if (-not $account.ProductionAccessEnabled) { Write-Warn "SES sandbox" "Verify each recipient before sending." }
+    } else { Write-Fail "SES" "Could not read sending status in Singapore" }
+    if ($SenderEmail) {
+        $verified = aws sesv2 get-email-identity --region ap-southeast-1 --email-identity $SenderEmail --query VerifiedForSendingStatus --output text 2>$null
+        if ($LASTEXITCODE -eq 0 -and $verified -eq "True") { Write-Pass "SES sender" "Verified" }
+        else { Write-Fail "SES sender" "Verify the sender in Singapore." }
+    } else { Write-Warn "SES sender" "Pass -SenderEmail to check the sender identity." }
     Write-Host ""
 }
 

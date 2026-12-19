@@ -1,13 +1,17 @@
 # 📱 FacePass PWA - Hệ Thống Điểm Danh Lớp Học Bằng Nhận Diện Khuôn Mặt (AWS Serverless)
 
-Ứng dụng Progressive Web App (PWA) di động hỗ trợ Giảng viên điểm danh sinh viên bằng nhận diện khuôn mặt đa đối tượng trên ảnh tập thể góc rộng, tích hợp cảnh báo vắng học tự động qua **SMTP Gmail** với thông tin xác thực lưu trữ bảo mật trong **AWS Systems Manager (SSM) Parameter Store (SecureString)**.
+FacePass là ứng dụng PWA giúp giảng viên điểm danh từ ảnh lớp học và gửi thông báo riêng qua Amazon SES cho từng sinh viên vắng khi giảng viên xác nhận.
 
 - **Khu vực triển khai (Region):** `ap-southeast-1` (Singapore)
-- **Kiến trúc Serverless:** AWS SAM, HTTP API Gateway v2, Lambda (Python 3.12), Amazon Rekognition, DynamoDB (On-Demand), S3 (SSE-S3 AES-256), Amazon Cognito User Pool, CloudFront CDN, SSM Parameter Store (Gmail SMTP), React 18, Vite, TypeScript, Tailwind CSS, PWA Service Worker.
+- **Kiến trúc Serverless:** AWS SAM, HTTP API Gateway v2, Lambda (Python 3.12), Amazon Rekognition, DynamoDB (On-Demand), S3 (SSE-S3 AES-256), Amazon Cognito User Pool, CloudFront CDN, Amazon SES, SQS FIFO, React 18, Vite, TypeScript, Tailwind CSS, PWA Service Worker.
 
 ### Dùng bản web của nhóm
 
-Mở [FacePass trên HTTPS](https://rt19ekjcc1.execute-api.ap-southeast-1.amazonaws.com/) và đăng nhập bằng tài khoản giảng viên Cognito. Stack `facepass-web-dev` phục vụ React qua Lambda trên HTTP API của `facepass-api-dev`. Ba đường dẫn GET công khai phục vụ trang chủ, tệp PWA và `/assets/{file}`. Các API lớp học và điểm danh dùng JWT. Ảnh được tải thẳng lên S3 bằng biểu mẫu ký sẵn.
+Mở [FacePass trên CloudFront](https://d26h1mp2n5fldw.cloudfront.net/) bằng tài khoản giảng viên. CloudFront phục vụ bản AWS của giao diện từ S3 riêng tư. API và tài khoản Cognito dùng chung với đường dẫn cũ.
+
+Để cập nhật bản CloudFront của nhóm, chạy `python scripts/package_web.py` ở thư mục gốc rồi đồng bộ `frontend/dist/` vào bucket `FrontendBucketName` và làm mới bộ nhớ đệm theo mục 6. Khi cập nhật backend, giữ `Stage=dev`, để trống `FrontendOrigin` và đặt `LegacyWebOrigin` bằng `ApiUrl` không có dấu gạch chéo cuối.
+
+Bạn cũng có thể mở [FacePass qua API Gateway](https://rt19ekjcc1.execute-api.ap-southeast-1.amazonaws.com/) và đăng nhập bằng tài khoản giảng viên Cognito. Stack `facepass-web-dev` phục vụ React qua Lambda trên HTTP API của `facepass-api-dev`. Ba đường dẫn GET công khai phục vụ trang chủ, tệp PWA và `/assets/{file}`. Các API lớp học và điểm danh dùng JWT. Ảnh được tải thẳng lên S3 bằng biểu mẫu ký sẵn.
 
 ### Cập nhật giao diện qua API Gateway và Lambda
 
@@ -25,6 +29,8 @@ aws cloudformation deploy --region ap-southeast-1 --stack-name facepass-web-dev 
 ```
 
 Khi triển khai backend mới theo cách này, đặt `FrontendOrigin=http://localhost:5173` ở lần đầu chạy SAM để bỏ qua CloudFront. Sau khi có output `ApiUrl`, cập nhật tham số `FrontendOrigin` thành URL đó (không thêm dấu `/` cuối) để S3 cho phép POST từ trang web. Dùng đúng ID API, vùng và `UserPoolClientId` của stack khi đóng gói. HTTP API cần stage `$default` tự triển khai. Tham số `FrontendOrigin` để trống dành cho quy trình CloudFront bên dưới.
+
+Khi SAM nhập lại định nghĩa HTTP API, kiểm tra cả `GET /`, `GET /{file}` và `GET /assets/{file}`. Nếu cả ba tuyến và tích hợp web đã mất, cập nhật stack web bằng mẫu trong đó đổi đồng bộ tên logic của tích hợp và ba tuyến để CloudFormation tạo lại chúng. Chỉ đổi khóa ZIP sẽ không phục hồi những tài nguyên đã mất.
 
 ### Chạy thử Rekognition sau khi clone
 
@@ -77,18 +83,11 @@ facepass-pwa/
 
 Trước khi thực hiện lệnh deploy, bạn cần tự chuẩn bị tài khoản và môi trường trên máy tính và trên AWS Management Console theo các bước sau:
 
-### 1. Tài Khoản Gmail Riêng Cho Ứng Dụng & App Password
-Để Lambda gửi email cảnh báo vắng qua SMTP Gmail an toàn mà không chứa bất kỳ secret nào trong mã nguồn, bạn cần tạo 2 tham số `SecureString` trên **AWS Systems Manager (SSM) Parameter Store**:
-- **Tài khoản Gmail riêng:** Tuyệt đối không dùng tài khoản Gmail cá nhân chính chứa dữ liệu nhạy cảm. Hãy tạo một tài khoản Gmail riêng cho ứng dụng.
-- **Bật Xác minh 2 bước:** Truy cập Google Account -> mục **Bảo mật (Security)** -> bật **Xác minh 2 bước (2-Step Verification)**.
-- **Tạo App Password:** Vào mục **Mật khẩu ứng dụng (App passwords)** -> Tạo mật khẩu ứng dụng mới cho FacePass (chuỗi 16 ký tự).
-- **Lưu vào Parameter Store Console (Vùng Singapore):**
-  > ⚠️ **LƯU Ý QUAN TRỌNG:** Hãy chắc chắn bạn đã chọn đúng vùng **Singapore (`ap-southeast-1`)** ở thanh điều hướng trên cùng của AWS Management Console trước khi tạo tham số.
-  - Tìm dịch vụ **Systems Manager** -> chọn mục **Parameter Store** (menu bên trái).
-  - Tạo 2 tham số với Tier **Standard**, Type **`SecureString`** (KMS key: `alias/aws/ssm`):
-    1. **Tham số 1:** Name: `/facepass/gmail/username` | Value: Địa chỉ Gmail của bạn (ví dụ: `teacher.facepass@gmail.com`).
-    2. **Tham số 2:** Name: `/facepass/gmail/app_password` | Value: Dán trực tiếp chuỗi 16 ký tự App Password vừa tạo (viết liền không khoảng trắng).
-  - **Nguyên tắc bảo mật:** Dán mật khẩu trực tiếp vào AWS Console; không gõ mật khẩu vào terminal và không lưu vào bất kỳ file nào trong dự án.
+### 1. Xác minh người gửi Amazon SES
+
+Trong **Amazon SES → Identities** tại Singapore, tạo danh tính email và xác minh bằng liên kết trong hộp thư. Nhập đúng địa chỉ này vào tham số `SenderEmail`. Lambda dùng quyền IAM của chính hàm để gọi SES. OTP đăng ký vẫn do Cognito gửi.
+
+Trong [SES sandbox](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html), chỉ gửi được tới danh tính đã xác minh hoặc địa chỉ mô phỏng của AWS. Hạn mức ban đầu là 200 thư mỗi 24 giờ và một thư mỗi giây. Trước khi dùng với cả lớp, cần được AWS cấp quyền production trong cùng vùng.
 
 ### 2. Thiết Lập Tài Khoản IAM User Riêng Biệt (Không Dùng Root)
 - **Tuyệt đối không dùng tài khoản Root** để thao tác hoặc triển khai hạ tầng.
@@ -131,9 +130,9 @@ Quá trình build thư viện xử lý ảnh `Pillow` cho Lambda bắt buộc ph
   5. Sau khi kích hoạt, IAM User của bạn có thể tạo và quản lý AWS Budget bình thường mà không gặp lỗi phân quyền.
 
 ### 6. Chạy Kịch Bản Kiểm Tra Toàn Diện Trước Khi Triển Khai (`preflight.ps1`)
-Chạy kịch bản kiểm tra tự động ở chế độ CHỈ ĐỌC để rà soát toàn bộ công cụ, thẩm quyền IAM, tham số SSM, và an toàn mã nguồn:
+Chạy kiểm tra cục bộ và đọc trạng thái SES trong tài khoản AWS.
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\preflight.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\preflight.ps1 -SenderEmail (Read-Host "Email SES đã xác minh")
 ```
 *(Nếu muốn kiểm tra nhanh môi trường cục bộ mà chưa kết nối AWS, bạn có thể truyền thêm cờ `-SkipAws`).*
 
@@ -165,6 +164,9 @@ Các tham số dưới đây được sinh trực tiếp từ khối `Parameters
 | :--- | :---: | :---: | :--- |
 | **Stack Name** | String | `facepass-pwa-prod` | Tên của CloudFormation Stack quản lý toàn bộ tài nguyên. Gợi ý: nhập `facepass-pwa-prod`. |
 | **AWS Region** | String | `ap-southeast-1` | Khu vực AWS đặt hạ tầng máy chủ. Gợi ý: nhập `ap-southeast-1` (Singapore). |
+| **SenderEmail** | String | Bắt buộc | Email đã xác minh với SES trong vùng triển khai. |
+| **FrontendOrigin** | String | Trống | Để trống khi dùng CloudFront. |
+| **LegacyWebOrigin** | String | Trống | Điền URL gốc API Gateway khi duy trì cả hai giao diện để cho phép tải ảnh từ link cũ. |
 | **Parameter Stage** | String (`[dev, staging, prod]`) | `prod` | Môi trường hệ thống. Gợi ý: chọn `prod`. |
 | **Parameter AlertNotificationEmail** | String | *(Bắt buộc nhập)* | Địa chỉ email nhận cảnh báo chi phí AWS Budgets. **Không có mặc định giả**; bạn bắt buộc phải nhập email thật của mình. |
 | **Parameter BudgetLimitUSD** | Number | `5` | Hạn mức chi tiêu hàng tháng (USD). Gợi ý: nhập `5` (cảnh báo kích hoạt tại 80% tức $4.00; dịch vụ không tự ngắt). |
@@ -226,7 +228,7 @@ foreach ($r in $routes) {
 Bấm **Đăng ký** dưới nút **Đăng nhập**, nhập email và mật khẩu hai lần rồi chọn **Tạo tài khoản**. Nhập mã 6 chữ số và chọn **Xác minh**. Nếu đóng trang giữa chừng, đăng nhập lại để tiếp tục xác minh hoặc gửi lại mã.
 
 - Chế độ demo (`npm run dev`) dùng mã `123456`. Chỉ dùng dữ liệu giả. Tài khoản tạo trong bộ nhớ sẽ mất khi tải lại trang.
-- Chế độ AWS (`npm run dev:aws` và `python scripts/package_web.py`) dùng `VITE_SELF_SIGNUP=true` trong `frontend/.env.aws`. Amazon Cognito gửi mã qua email độc lập với Gmail SMTP của chức năng báo vắng.
+- Chế độ AWS (`npm run dev:aws` và `python scripts/package_web.py`) dùng `VITE_SELF_SIGNUP=true` trong `frontend/.env.aws`. Amazon Cognito gửi mã qua email độc lập với Amazon SES dùng cho cảnh báo vắng.
 - Cập nhật stack `facepass-api-dev` từ `backend/template.yaml` với `Stage=dev` trước khi triển khai `facepass-web-dev`. Kiểm tra User Pool `facepass-teachers-dev` cho phép tự đăng ký và yêu cầu xác minh khi thay đổi email. Kiểm tra lại giao diện trong cửa sổ riêng tư sau khi cập nhật PWA.
 
 **Quyền truy cập** — Bất kỳ người nào xác minh được email đều có thể tạo lớp và sử dụng tài nguyên AWS của bản dev. Xác minh email không chứng minh tư cách giảng viên. Các stage `staging` và `prod` vẫn yêu cầu quản trị viên tạo tài khoản. Khi build cho các stage này, giữ `VITE_SELF_SIGNUP` tắt.
@@ -280,8 +282,9 @@ Set-Location -Path C:\dev\facepass-pwa\frontend
 # Chạy npm ci nếu chưa có node_modules
 if (-not (Test-Path node_modules)) { npm ci }
 
-# Build gói tĩnh
-npm run build
+# Bản của nhóm dùng cấu hình frontend/.env.aws
+npm run build -- --mode aws
+# Với stack khác, dùng npm run build sau khi cấu hình .env.production cho stack đó.
 ```
 Lệnh sẽ biên dịch toàn bộ TypeScript, tối ưu hóa CSS, đóng gói Service Worker và xuất toàn bộ mã tĩnh vào thư mục `frontend/dist/`.
 
@@ -353,13 +356,8 @@ sam logs -n ClassesFunction --stack-name facepass-pwa-prod --tail
 
 ### Xử Lý Các Sự Cố Phổ Biến:
 
-1. **Gmail chặn đăng nhập (`535 5.7.8 Authentication credentials invalid`):**
-   - *Nguyên nhân:* Mật khẩu ứng dụng (App Password) bị nhập sai, bị thu hồi trên Google Account, hoặc tài khoản Gmail chưa bật Xác minh 2 bước.
-   - *Cách khắc phục:* Vào lại Google Account -> Bảo mật -> Tạo lại App Password 16 ký tự mới. Vào AWS Systems Manager Parameter Store tại Region `ap-southeast-1`, chỉnh sửa lại giá trị tham số `/facepass/gmail/app_password`.
-2. **Google chặn đăng nhập từ IP máy chủ lạ (AWS Lambda):**
-   - *Nguyên nhân:* Google phát hiện kết nối SMTP xuất phát từ dải IP của AWS Datacenter và tạm thời gắn cờ bảo mật.
-   - *Cách khắc phục:* Đăng nhập vào chính hộp thư Gmail của tài khoản gửi (trên web), tìm email cảnh báo bảo mật từ Google ("Đã chặn nỗ lực đăng nhập"), bấm vào đường dẫn và chọn **"Đúng là tôi"** để xác nhận cấp quyền cho IP của Lambda.
-   - *Lưu ý về hạn mức gửi:* Tài khoản Gmail cá nhân miễn phí có giới hạn gửi khoảng **100 – 500 emails/ngày**. Lưu ý không vượt quá hạn mức này.
+1. **SES từ chối thư**. Kiểm tra danh tính người gửi và người nhận, vùng, quyền IAM và trạng thái sandbox.
+2. **Thư đang chờ**. Mở chi tiết buổi học để theo dõi. Kiểm tra hàng đợi `AbsenceQueue`, hàng đợi lỗi `AbsenceDeadLetters` và log của `AbsenceWorker` nếu trạng thái không đổi.
 3. **Lỗi CORS trên trình duyệt (`No 'Access-Control-Allow-Origin' header`):**
    - *Nguyên nhân:* Truy cập ứng dụng qua IP hoặc domain tùy chỉnh khác ngoài domain CloudFront được sinh ra trong stack hoặc `http://localhost:5173`.
    - *Cách khắc phục:* Luôn truy cập ứng dụng qua đường link HTTPS chính thức được cấp bởi `CloudFrontDomain`.
@@ -411,13 +409,14 @@ sam logs -n ClassesFunction --stack-name facepass-pwa-prod --tail
      sam logs -n AttendanceFunction --stack-name facepass-pwa-prod --tail
      ```
    - *Kỳ vọng:* Lambda phát hiện tất cả khuôn mặt, cắt ảnh từng mặt với +20% padding bằng Pillow, gọi `SearchFacesByImage` đối soát với collection và phân nhóm: Có mặt (>= 90%), Cần xác nhận (80 - 89.9%), Vắng mặt.
-6. **Bước 6: Xác Nhận Điểm Danh & Gửi Cảnh Báo Vắng (`SSM`, `SMTP Gmail`):**
+6. **Xác nhận điểm danh và gửi cảnh báo qua SES**
    - *Thao tác:* Giảng viên kiểm tra danh sách, xác nhận các sinh viên cần đối soát -> Bấm "Xác nhận & Gửi thông báo".
    - *Theo dõi logs:*
      ```powershell
      sam logs -n AttendanceFunction --stack-name facepass-pwa-prod --tail
+     sam logs -n AbsenceWorker --stack-name facepass-pwa-prod --tail
      ```
-   - *Kỳ vọng:* Khóa nguyên tử DynamoDB kích hoạt chống gửi trùng lặp; Lambda lấy thông tin xác thực từ Parameter Store (giải mã `SecureString`), kết nối TLS tới `smtp.gmail.com:587` và gửi email cảnh báo vắng riêng cho từng sinh viên vắng. Kiểm tra hòm thư của sinh viên (Inbox hoặc Spam/Junk; nếu vào Spam, bấm "Not Spam").
+   - Một người vắng được xử lý trực tiếp. Nếu có nhiều người vắng, SQS chuyển từng yêu cầu tới Lambda. Địa chỉ nhận lấy từ danh sách lớp. Mỗi thư chỉ có một người nhận. Trạng thái `sent` và log `SES_ACCEPTED` cho biết SES đã cấp mã thư. Cần kiểm tra hộp thư hoặc sự kiện delivery để xác nhận thư đã tới nơi.
 
 ---
 
@@ -427,8 +426,7 @@ Khi kiểm tra logs JSON qua `sam logs`, sử dụng bảng sau để xác đị
 | Mã Lỗi (`awsErrorCode` / Exception) | Ngữ Cảnh (`awsOperation` / Thành Phần) | Nguyên Nhân Cốt Lõi | Cách Khắc Phục Chi Tiết |
 | :--- | :--- | :--- | :--- |
 | `AccessDeniedException` | `DetectFaces`, `IndexFaces`, `SearchFacesByImage` | IAM Role của Lambda Function thiếu quyền thao tác Rekognition. | Kiểm tra `backend/template.yaml` tại `EnrollmentFunction` hoặc `AttendancePhotoFunction` xem IAM statement cho Rekognition đã áp dụng đúng chưa. |
-| `ParameterNotFound` | `GetParameters` (SSM Parameter Store) | Sai tên tham số hoặc sai Region. | Kiểm tra xem 2 tham số `/facepass/gmail/username` và `/facepass/gmail/app_password` đã được tạo đúng tại vùng **Singapore (`ap-southeast-1`)** hay chưa. |
-| `SMTPAuthenticationError` / `535 5.7.8` | `server.login` (SMTP Gmail) | Mật khẩu ứng dụng (App Password) sai hoặc tài khoản chưa bật 2FA. | Tạo lại App Password 16 ký tự mới trên Google Account, cập nhật lại tham số `/facepass/gmail/app_password` trong Parameter Store. |
+| `SES_REJECTED` | SendEmail | Địa chỉ chưa xác minh hoặc vượt hạn mức | Kiểm tra SES trong đúng vùng và thử lại từng thư lỗi trong chi tiết buổi học. |
 | `ResourceNotFoundException` | `SearchFacesByImage` / `DeleteFaces` | Thiếu Rekognition Collection của lớp học. | Lớp học chưa được tạo đúng quy trình hoặc collection `facepass-<classId>` đã bị xóa thủ công. Hãy tạo lớp học mới trên giao diện. |
 | Lỗi CORS khi upload ảnh (`CORS error` / `403 Forbidden`) | Presigned POST lên S3 | URL Presigned POST thiếu hoặc sai tên Region (`ap-southeast-1`). | Đảm bảo client S3 trong handler khởi tạo với `Config(region_name=AWS_REGION, signature_version="s3v4")` và `endpoint_url="https://s3.ap-southeast-1.amazonaws.com"`. |
 | `HTTP 429 Too Many Requests` | API Gateway Rate Limiting | Vượt quá giới hạn Throttling `20/10` (Burst 20, Rate 10 req/s). | Throttling đang bảo vệ hệ thống khỏi quá tải. **Giao diện (UI) hiển thị thông báo: "Hệ thống đang bận, vui lòng thử lại sau giây lát"** thay vì báo lỗi chung. |
@@ -461,11 +459,9 @@ aws s3 rm "s3://$PHOTO_BUCKET" --recursive --region ap-southeast-1
 ```
 > **Lưu ý về Bucket Versioning:** Nếu bạn đã bật thủ công tính năng Versioning trên AWS Console, lệnh `s3 rm` thông thường chỉ tạo delete-marker và không xóa sạch các phiên bản cũ. Trong trường hợp đó, bạn vào AWS S3 Console -> chọn từng bucket -> nhấn nút **Empty** -> gõ chữ *permanently delete* để xóa sạch toàn bộ các phiên bản.
 
-### Bước 3: Xóa 2 Tham Số SSM Parameter Store
-```powershell
-aws ssm delete-parameter --name "/facepass/gmail/username" --region ap-southeast-1
-aws ssm delete-parameter --name "/facepass/gmail/app_password" --region ap-southeast-1
-```
+### Bước 3. Kiểm tra danh tính SES
+
+Giữ lại danh tính nếu còn dịch vụ khác dùng để gửi thư.
 
 ### Bước 4: Xóa Các CloudWatch Log Groups
 Kiểm tra cấu hình `FunctionName` trong template bằng lệnh:
@@ -516,8 +512,8 @@ aws cloudformation describe-stacks --stack-name facepass-pwa-prod --region ap-so
 
 ## ⚠️ 10. Giới Hạn Đã Biết (Known Limitations)
 
-1. **Hạn mức gửi thư của Gmail SMTP:**  
-   Tài khoản Gmail cá nhân miễn phí có giới hạn gửi thông thường khoảng **100 – 500 emails/ngày**. Kiến trúc này tối ưu và tiết kiệm cho quy mô lớp học của từng giảng viên; nếu cần triển khai trên quy mô toàn trường với hàng nghìn sinh viên mỗi ngày, cần chuyển đổi sang Amazon SES Production (đã được AWS gỡ khỏi sandbox và cấp hạn mức cao).
+1. **Hạn mức gửi thư**
+   Theo dõi hạn mức trên SES Account dashboard. Trạng thái sandbox áp dụng riêng cho từng vùng.
 2. **Thời gian chờ của HTTP API Gateway (30s Timeout):**  
    AWS HTTP API Gateway v2 quy định thời gian chờ kết nối tối đa cố định là 30 giây (không thể tăng). Do đó, Lambda Function xử lý ảnh được thiết lập timeout 25 giây để chủ động hoàn thành hoặc trả lỗi trước khi Gateway ngắt kết nối.
 3. **Yêu cầu chất lượng ảnh chụp điểm danh:**  
@@ -525,7 +521,7 @@ aws cloudformation describe-stacks --stack-name facepass-pwa-prod --region ap-so
 4. **Thời hạn của Access Token Cognito:**  
    Theo tiêu chuẩn bảo mật danh tính, Access Token và ID Token của giảng viên có thời hạn sống tối đa là 60 phút. Khi hết hạn, giảng viên chỉ cần đăng nhập lại để nhận token mới.
 5. **Trường hợp hiếm có thể gửi trùng email khi ghi nhận trạng thái thất bại:**  
-   Nếu email cảnh báo vắng đã được gửi thành công tới máy chủ SMTP Gmail nhưng ngay sau đó Lambda bị crash hoặc mất kết nối trước khi kịp ghi nhận trạng thái `sent` vào DynamoDB (bản ghi vẫn giữ trạng thái `processing`), sau khi hết 120 giây khóa hết hạn, hệ thống/giảng viên có thể thực hiện gửi lại và sinh viên sẽ nhận thêm một email thứ hai. Đây là sự đánh đổi chấp nhận được theo nguyên lý *At-least-once delivery* để đảm bảo tuyệt đối không bỏ sót cảnh báo vắng cho sinh viên.
+   Nếu SES đã nhận thư nhưng Lambda chưa ghi được kết quả vào DynamoDB, gửi lại có thể tạo thư trùng. Kiểm tra lịch sử gửi trước khi thử lại một bản ghi bị kẹt ở `processing`.
 6. **Chưa có cơ chế phát hiện sự sống (Liveness Detection):**  
    Hệ thống hiện chụp ảnh tĩnh và đối chiếu trực tiếp qua Amazon Rekognition mà chưa tích hợp kiểm tra cử động thực tế (Face Liveness / Challenge-Response). Do đó, ảnh in sẵn trên giấy hoặc hiển thị qua màn hình video điện thoại có thể qua mặt hệ thống nếu không có sự giám sát trực tiếp của giảng viên trong lớp.
 7. **Độ chính xác nhận diện thực tế chưa được kiểm chứng trong lớp học thật:**  
@@ -538,8 +534,7 @@ aws cloudformation describe-stacks --stack-name facepass-pwa-prod --region ap-so
 Toàn bộ các tài nguyên và IAM Statement trong `backend/template.yaml` tuân thủ nguyên tắc đặc quyền tối thiểu. `Resource: "*"` chỉ xuất hiện ở đúng **3 vị trí bắt buộc theo đặc tả kỹ thuật của AWS**:
 1. **`EnrollmentFunction` - `rekognition:DetectFaces`:** Theo tài liệu *AWS Service Authorization Reference*, action `DetectFaces` thao tác trực tiếp trên dữ liệu byte ảnh thô và không hỗ trợ phân quyền ở cấp độ collection (`Resource-level permissions: None`), bắt buộc phải dùng `Resource: "*"`.
 2. **`AttendancePhotoFunction` - `rekognition:DetectFaces`:** Tương tự như trên, dùng để phát hiện và định vị các khuôn mặt trong ảnh tập thể trước khi cắt ảnh.
-3. **`AttendanceFunction` - `kms:Decrypt`:** Cho phép giải mã tham số mật khẩu ứng dụng Gmail SecureString từ AWS Systems Manager Parameter Store. Khi sử dụng khóa mặc định do AWS quản lý (`aws/ssm`), IAM bắt buộc khai báo `Resource: "*"` và được thắt chặt bảo mật bằng điều kiện kiểm soát dịch vụ:  
-   `Condition: { StringEquals: { kms:ViaService: "ssm.<region>.amazonaws.com" } }`.
+3. `AttendanceFunction` và `AbsenceWorker` chỉ có quyền `ses:SendEmail` từ danh tính cấu hình trong `SenderEmail`. Hàng đợi chỉ chứa mã lớp, buổi học và sinh viên.
 
 **Cấu hình giới hạn tốc độ (API Gateway Throttling):**
 `HttpApiGateway` được thiết lập `DefaultRouteSettings` ở cấp Stage `$default` với `ThrottlingRateLimit: 10` (requests/s) và `ThrottlingBurstLimit: 20` để chống tấn công từ chối dịch vụ (DoS), đồng thời không đặt `ReservedConcurrentExecutions` trên Lambda để tránh lỗi cạn kiệt quota trên các tài khoản AWS mới.
