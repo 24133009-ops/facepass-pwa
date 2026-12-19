@@ -25,6 +25,7 @@ Parameters:
     Description: Leave empty for CloudFront, or use localhost during setup and then the HTTP API origin.
 
 Conditions:
+  DevSelfRegistration: !Equals [!Ref Stage, dev]
   UseCloudFront: !Equals [!Ref FrontendOrigin, '']
   LocalOnly: !Equals [!Ref FrontendOrigin, 'http://localhost:5173']
 
@@ -51,7 +52,7 @@ Globals:
 
 Resources:
   # =========================================================================
-  # 1. AUTHENTICATION: Amazon Cognito User Pool (Admin-Created Only)
+  # 1. AUTHENTICATION: Amazon Cognito User Pool
   # =========================================================================
   TeacherUserPool:
     Type: AWS::Cognito::UserPool
@@ -62,7 +63,9 @@ Resources:
       AutoVerifiedAttributes:
         - email
       AdminCreateUserConfig:
-        AllowAdminCreateUserOnly: true # Self sign-up disabled; only admin can create teachers
+        AllowAdminCreateUserOnly: !If [DevSelfRegistration, false, true]
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate: [email]
       Policies:
         PasswordPolicy:
           MinimumLength: 8

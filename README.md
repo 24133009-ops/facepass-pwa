@@ -36,7 +36,7 @@ npm ci
 npm run dev:aws
 ```
 
-Mở `http://localhost:5173` và đăng nhập bằng tài khoản giảng viên đã được cấp trên Cognito của nhóm. Lệnh này dùng API của stack `facepass-api-dev` tại Singapore. Địa chỉ localhost và cổng 5173 phải khớp với cấu hình CORS của API và S3. Nếu cổng đang bận, dừng phiên FacePass cũ bằng Ctrl+C rồi chạy lại.
+Mở `http://localhost:5173` và đăng nhập bằng tài khoản giảng viên đã xác minh trên Cognito của nhóm. Lệnh này dùng API của stack `facepass-api-dev` tại Singapore. Địa chỉ localhost và cổng 5173 phải khớp với cấu hình CORS của API và S3. Nếu cổng đang bận, dừng phiên FacePass cũ bằng Ctrl+C rồi chạy lại.
 
 Để thử đối sánh, tạo lớp, thêm sinh viên, đăng ký ảnh khuôn mặt rồi tải ảnh lớp lên để điểm danh. Để chạy demo với dữ liệu mẫu và tài khoản demo, dùng `npm run dev`.
 
@@ -219,14 +219,24 @@ foreach ($r in $routes) {
 
 ---
 
-## 👤 4. Khởi Tạo Tài Khoản Giảng Viên Trong Cognito User Pool (Console)
+## 👤 4. Tài khoản giảng viên
 
-Để đảm bảo tính bảo mật và kiểm soát truy cập, Cognito User Pool được cấu hình chặn tự do đăng ký:
+### Tự đăng ký trên bản dev
+
+Bấm **Đăng ký** dưới nút **Đăng nhập**, nhập email và mật khẩu hai lần rồi chọn **Tạo tài khoản**. Nhập mã 6 chữ số và chọn **Xác minh**. Nếu đóng trang giữa chừng, đăng nhập lại để tiếp tục xác minh hoặc gửi lại mã.
+
+- Chế độ demo (`npm run dev`) dùng mã `123456`. Chỉ dùng dữ liệu giả. Tài khoản tạo trong bộ nhớ sẽ mất khi tải lại trang.
+- Chế độ AWS (`npm run dev:aws` và `python scripts/package_web.py`) dùng `VITE_SELF_SIGNUP=true` trong `frontend/.env.aws`. Amazon Cognito gửi mã qua email độc lập với Gmail SMTP của chức năng báo vắng.
+- Cập nhật stack `facepass-api-dev` từ `backend/template.yaml` với `Stage=dev` trước khi triển khai `facepass-web-dev`. Kiểm tra User Pool `facepass-teachers-dev` cho phép tự đăng ký và yêu cầu xác minh khi thay đổi email. Kiểm tra lại giao diện trong cửa sổ riêng tư sau khi cập nhật PWA.
+
+**Quyền truy cập** — Bất kỳ người nào xác minh được email đều có thể tạo lớp và sử dụng tài nguyên AWS của bản dev. Xác minh email không chứng minh tư cách giảng viên. Các stage `staging` và `prod` vẫn yêu cầu quản trị viên tạo tài khoản. Khi build cho các stage này, giữ `VITE_SELF_SIGNUP` tắt.
+
+### Quản trị viên tạo tài khoản trong Cognito
 
 > ⚠️ **LƯU Ý:** Đảm bảo bạn đang ở Region **Singapore (`ap-southeast-1`)** trên AWS Console.
 
 1. Vào AWS Console -> chọn dịch vụ **Amazon Cognito** -> chọn mục **User Pools**.
-2. Nhấn chọn User Pool có tên `facepass-pwa-users-prod`.
+2. Nhấn chọn User Pool có tên `facepass-teachers-prod`.
 3. Chuyển sang tab **Users** -> bấm nút **Create user**:
    - Chọn mục **Don't send an email invitation** (hoặc gửi thư mời).
    - **Email address:** Điền địa chỉ email của giảng viên (ví dụ: `giangvien@truong.edu.vn`).

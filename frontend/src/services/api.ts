@@ -1,3 +1,4 @@
+import { checkDemoLogin, UnconfirmedAccount } from './registration';
 import {
   ClassItem,
   StudentItem,
@@ -100,6 +101,7 @@ export const apiService = {
         };
       }
 
+      checkDemoLogin(trimmedEmail, pass);
       // CASE B: Standard Teacher Login
       if (pass.length < 6) {
         throw new Error('Mật khẩu không chính xác');
@@ -135,6 +137,7 @@ export const apiService = {
 
       const data = await res.json();
       if (!res.ok) {
+        if (data.__type?.endsWith('UserNotConfirmedException')) throw new UnconfirmedAccount();
         throw new Error(data.message || 'Đăng nhập không thành công');
       }
 
