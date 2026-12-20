@@ -1,5 +1,5 @@
 """
-Attendance scan, manual review confirmation, Gmail SMTP email dispatch, and CSV export.
+Attendance scan, manual review confirmation, Amazon SES email dispatch, and CSV export.
 Key Technical Implementations:
 1. Enforces teacher class ownership (403 Forbidden).
 2. Generates presigned POST with content-length-range <= 5MB and Content-Type image/jpeg.
@@ -9,7 +9,7 @@ Key Technical Implementations:
 6. Deduplicates by studentId.
 7. Confirmation rule: BLOCKS confirmation if any student is still in 'Uncertain' group.
 8. Anti-duplicate check: Prevents repeated email sending with per-student checkpointing and conditional lock.
-9. On confirm: sends absence email warnings to absent students via Gmail SMTP and locks session.
+9. On confirm: sends absence email warnings to absent students via Amazon SES and locks session.
 """
 import json
 import os
@@ -104,7 +104,7 @@ def lambda_handler(event, context):
                 return error("Kết quả quét tạm thời đã hết hạn.", 410)
             return success(json.loads(obj["Body"].read()))
 
-        # 3. POST Confirm Attendance & Dispatch Emails via Gmail SMTP
+        # 3. POST Confirm Attendance & Dispatch Emails via Amazon SES
         elif "/confirm" in path and http_method == "POST":
             if not session_id:
                 return error("Thiếu sessionId", 400)
@@ -118,7 +118,7 @@ def lambda_handler(event, context):
 
             # Anti-duplicate check: prevent duplicate email dispatches
             if session_info.get("status") == "confirmed" and session_info.get("emailsSentAt"):
-                return error("Buổi học này đã được xác nhận và đã gửi email cảnh báo trước đó.", 400)
+                return error("Buổi học này đã được xác nhận. Kiểm tra trạng thái từng thư trong lịch sử.", 400)
 
             body = json.loads(event.get("body", "{}"))
             confirmed_records = body.get("records", [])
@@ -127,13 +127,20 @@ def lambda_handler(event, context):
 
             # Validate that all studentIds belong to this class and statuses are valid
             valid_students = db.get_students_by_class(class_id)
-            valid_student_ids = {st["studentId"] for st in valid_students}
+            roster = {st["studentId"]: st for st in valid_students}
+            seen = set()
 
             for r in confirmed_records:
                 st_id = r.get("studentId")
                 status = r.get("status")
-                if not st_id or st_id not in valid_student_ids:
+                if not st_id or st_id not in roster:
                     return error(f"Sinh viên MSSV '{st_id}' không thuộc danh sách lớp học này", 400)
+                if st_id in seen:
+                    return error("Trùng sinh viên trong danh sách xác nhận", 400)
+                seen.add(st_id)
+                # The browser chooses attendance, never the destination of an email.
+                r["email"] = (roster[st_id].get("email") or "").strip()
+                r["fullName"] = roster[st_id].get("fullName") or st_id
                 if status not in ("present", "absent", "uncertain"):
                     return error(f"Trạng thái '{status}' của sinh viên {st_id} không hợp lệ", 400)
 
@@ -146,6 +153,9 @@ def lambda_handler(event, context):
                     400
                 )
 
+            if not db.claim_confirmation(class_id, session_id):
+                return error("Buổi học đang hoặc đã được xác nhận. Vui lòng tải lại.", 409)
+
             # Check if any students already had emails sent in a previous partial execution (Anti-duplicate resume)
             existing_records = db.get_session_attendance(session_id)
             already_sent_ids = {
@@ -153,7 +163,7 @@ def lambda_handler(event, context):
             }
 
             now_iso = datetime.now().isoformat()
-            session_time_str = datetime.now().strftime("%H:%M ngày %d/%m/%Y")
+            session_time_str = mailer.session_label(session_info)
 
             # Initialize states: preserve 'sent' for already dispatched, 'pending' for unsent absent
             for r in confirmed_records:
@@ -186,65 +196,67 @@ def lambda_handler(event, context):
             sent_count = len(already_sent_ids)
             failed_count = 0
 
-            # Establish single SMTP connection reused across all absent students
-            user, password = mailer.get_gmail_credentials()
-            smtp_server = mailer.create_smtp_connection(user, password) if (user and password) else None
+            queued_count = 0
+            for r in unsent_absents:
+                st_id = r.get("studentId")
+                email = r.get("email", "").strip()
+                name = r.get("fullName", st_id)
 
-            try:
-                for r in unsent_absents:
-                    st_id = r.get("studentId")
-                    email = r.get("email", "").strip()
-                    name = r.get("fullName", st_id)
+                if not email or "@" not in email:
+                    err_reason = "Email sinh viên không hợp lệ hoặc bị trống"
+                    r["emailStatus"] = "failed"
+                    r["emailError"] = err_reason
+                    r["emailSentAt"] = None
+                    failed_count += 1
+                    # Immediate checkpoint write to DynamoDB
+                    db.update_attendance_email_status(session_id, st_id, "failed", err_reason, None)
+                    continue
 
-                    if not email or "@" not in email:
-                        err_reason = "Email sinh viên không hợp lệ hoặc bị trống"
-                        r["emailStatus"] = "failed"
-                        r["emailError"] = err_reason
-                        r["emailSentAt"] = None
-                        failed_count += 1
-                        # Immediate checkpoint write to DynamoDB
-                        db.update_attendance_email_status(session_id, st_id, "failed", err_reason, None)
-                        continue
-
-                    # ATOMIC CONCURRENCY CHECK: Acquire lock for this student via DynamoDB ConditionExpression
-                    acquired = db.acquire_student_email_lock(session_id, st_id)
-                    if not acquired:
-                        # Another concurrent execution already claimed this student
-                        continue
-
+                # Keep the HTTP request below the API timeout for multiple recipients.
+                if mailer.QUEUE_URL and len(unsent_absents) > 1:
                     try:
-                        ok, err_msg = mailer.send_absence_warning(
-                            student_email=email,
-                            student_name=name,
-                            student_id=st_id,
-                            class_name=class_name,
-                            session_time=session_time_str,
-                            server=smtp_server
-                        )
-                    except Exception as e:
-                        ok = False
-                        err_msg = f"Lỗi gửi email: {str(e)}"
-
-                    # Immediate checkpoint write to DynamoDB after each individual send
-                    if ok:
-                        r["emailStatus"] = "sent"
-                        r["emailSentAt"] = now_iso
-                        r["emailError"] = None
-                        sent_count += 1
-                        db.update_attendance_email_status(session_id, st_id, "sent", None, now_iso)
-                    else:
-                        err_reason = err_msg or "Lỗi gửi máy chủ mail"
+                        mailer.enqueue(class_id, session_id, st_id)
+                        queued_count += 1
+                    except Exception as exc:
+                        log_error("SES_QUEUE_ERROR", exc, context)
                         r["emailStatus"] = "failed"
-                        r["emailError"] = err_reason
-                        r["emailSentAt"] = None
+                        r["emailError"] = "Không thể xếp hàng gửi thư."
                         failed_count += 1
-                        db.update_attendance_email_status(session_id, st_id, "failed", err_reason, None)
-            finally:
-                if smtp_server:
-                    try:
-                        smtp_server.quit()
-                    except Exception:
-                        pass
+                        db.update_attendance_email_status(session_id, st_id, "failed", r["emailError"], None)
+                    continue
+
+                # ATOMIC CONCURRENCY CHECK: Acquire lock for this student via DynamoDB ConditionExpression
+                acquired = db.acquire_student_email_lock(session_id, st_id)
+                if not acquired:
+                    # Another concurrent execution already claimed this student
+                    continue
+
+                try:
+                    ok, err_msg = mailer.send_absence_warning(
+                        student_email=email,
+                        student_name=name,
+                        student_id=st_id,
+                        class_name=class_name,
+                        session_time=session_time_str
+                    )
+                except Exception as e:
+                    ok = False
+                    err_msg = "Không thể xử lý email cảnh báo."
+
+                # Immediate checkpoint write to DynamoDB after each individual send
+                if ok:
+                    r["emailStatus"] = "sent"
+                    r["emailSentAt"] = now_iso
+                    r["emailError"] = None
+                    sent_count += 1
+                    db.update_attendance_email_status(session_id, st_id, "sent", None, now_iso)
+                else:
+                    err_reason = err_msg or "Lỗi gửi máy chủ mail"
+                    r["emailStatus"] = "failed"
+                    r["emailError"] = err_reason
+                    r["emailSentAt"] = None
+                    failed_count += 1
+                    db.update_attendance_email_status(session_id, st_id, "failed", err_reason, None)
 
             # Mark session confirmed and record email dispatch timestamp
             db.mark_session_confirmed(class_id, session_id, emails_sent_at=now_iso)
@@ -253,6 +265,7 @@ def lambda_handler(event, context):
                 "message": f"Điểm danh buổi học {session_id} đã được xác nhận chính thức",
                 "sessionStatus": "confirmed",
                 "emailsDispatched": sent_count,
+                "emailsQueued": queued_count,
                 "emailsFailed": failed_count,
                 "records": confirmed_records
             })
@@ -305,7 +318,7 @@ def lambda_handler(event, context):
 
             email = target.get("email", "").strip()
             name = target.get("fullName", student_id)
-            session_time_str = datetime.now().strftime("%H:%M ngày %d/%m/%Y")
+            session_time_str = mailer.session_label(session_info)
             now_iso = datetime.now().isoformat()
 
             if not email or "@" not in email:
@@ -323,7 +336,7 @@ def lambda_handler(event, context):
                 )
             except Exception as e:
                 ok = False
-                err_msg = f"Lỗi gửi email: {str(e)}"
+                err_msg = "Không thể xử lý email cảnh báo."
 
             if ok:
                 db.update_attendance_email_status(session_id, student_id, "sent", None, now_iso)

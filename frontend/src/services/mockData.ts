@@ -166,7 +166,7 @@ export const INITIAL_SESSIONS: Record<string, SessionHistoryItem[]> = {
           status: 'absent',
           similarity: 0,
           emailStatus: 'failed',
-          emailError: 'Lỗi kết nối máy chủ mail smtp.gmail.com (timeout)'
+          emailError: 'SES từ chối thư. Kiểm tra địa chỉ đã xác minh và giới hạn sandbox.'
         }
       ]
     }

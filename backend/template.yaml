@@ -3,9 +3,18 @@ Transform: AWS::Serverless-2016-10-31
 Description: >
   FacePass PWA - Production-grade Serverless Attendance System
   Region: ap-southeast-1 | Runtime: Python 3.12
-  Architecture: SAM, HTTP API, Lambda, Rekognition, DynamoDB, S3, Cognito, CloudFront, SSM Parameter Store (Gmail SMTP)
+  Architecture: SAM, HTTP API, Lambda, Rekognition, DynamoDB, S3, Cognito, CloudFront, Amazon SES, SQS
 
 Parameters:
+  SenderEmail:
+    Type: String
+    Description: Amazon SES verified sender in the stack Region.
+    AllowedPattern: '^[A-Za-z0-9._+%-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}$'
+  LegacyWebOrigin:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^https://[a-z0-9]+[.]execute-api[.][a-z0-9-]+[.]amazonaws[.]com$'
+    Description: Optional existing web origin for direct photo uploads after enabling CloudFront.
   Stage:
     Type: String
     Default: prod
@@ -25,6 +34,8 @@ Parameters:
     Description: Leave empty for CloudFront, or use localhost during setup and then the HTTP API origin.
 
 Conditions:
+  KeepLegacyUploads: !And [!Equals [!Ref FrontendOrigin, ''], !Not [!Equals [!Ref LegacyWebOrigin, '']]]
+  DevSelfRegistration: !Equals [!Ref Stage, dev]
   UseCloudFront: !Equals [!Ref FrontendOrigin, '']
   LocalOnly: !Equals [!Ref FrontendOrigin, 'http://localhost:5173']
 
@@ -43,15 +54,13 @@ Globals:
         SESSIONS_TABLE: !Ref SessionsTable
         ATTENDANCE_TABLE: !Ref AttendanceTable
         PHOTO_BUCKET: !Ref PhotoStorageBucket
-        GMAIL_USER_PARAM: /facepass/gmail/username
-        GMAIL_APP_PASSWORD_PARAM: /facepass/gmail/app_password
         ALLOWED_ORIGIN: !If [UseCloudFront, !Sub "https://${FrontendDistribution.DomainName}", !Ref FrontendOrigin]
         LOCAL_ORIGIN: "http://localhost:5173"
         GEOFENCE_RADIUS_METERS: '150'
 
 Resources:
   # =========================================================================
-  # 1. AUTHENTICATION: Amazon Cognito User Pool (Admin-Created Only)
+  # 1. AUTHENTICATION: Amazon Cognito User Pool
   # =========================================================================
   TeacherUserPool:
     Type: AWS::Cognito::UserPool
@@ -62,7 +71,9 @@ Resources:
       AutoVerifiedAttributes:
         - email
       AdminCreateUserConfig:
-        AllowAdminCreateUserOnly: true # Self sign-up disabled; only admin can create teachers
+        AllowAdminCreateUserOnly: !If [DevSelfRegistration, false, true]
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate: [email]
       Policies:
         PasswordPolicy:
           MinimumLength: 8
@@ -219,6 +230,7 @@ Resources:
                 - UseCloudFront
                 - !Sub "https://${FrontendDistribution.DomainName}"
                 - !If [LocalOnly, !Ref AWS::NoValue, !Ref FrontendOrigin]
+              - !If [KeepLegacyUploads, !Ref LegacyWebOrigin, !Ref AWS::NoValue]
             MaxAge: 3000
 
   # =========================================================================
@@ -270,6 +282,9 @@ Resources:
           AllowedMethods: [GET, HEAD, OPTIONS]
           CachedMethods: [GET, HEAD]
           Compress: true
+          MinTTL: 0
+          DefaultTTL: 60
+          MaxTTL: 86400
           ForwardedValues:
             QueryString: false
             Cookies:
@@ -482,12 +497,63 @@ Resources:
                   - Name: suffix
                     Value: .jpg
 
+  AbsenceDeadLetters:
+    Type: AWS::SQS::Queue
+    Properties:
+      FifoQueue: true
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 345600
+
+  AbsenceQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      FifoQueue: true
+      ContentBasedDeduplication: true
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 180
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt AbsenceDeadLetters.Arn
+        maxReceiveCount: 3
+
+  AbsenceWorker:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: common.mailer.process_queue
+      CodeUri: src/
+      Timeout: 25
+      Environment:
+        Variables:
+          SES_SENDER_EMAIL: !Ref SenderEmail
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ClassesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref StudentsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref SessionsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AttendanceTable
+        - Statement:
+            - Effect: Allow
+              Action: ses:SendEmail
+              Resource: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${SenderEmail}"
+      Events:
+        Pending:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt AbsenceQueue.Arn
+            BatchSize: 1
+
   AttendanceFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub "facepass-attendance-${Stage}"
       CodeUri: src/
       Handler: handlers.attendance_handler.lambda_handler
+      Environment:
+        Variables:
+          SES_SENDER_EMAIL: !Ref SenderEmail
+          ABSENCE_QUEUE_URL: !Ref AbsenceQueue
       Layers:
         - !Ref PillowLayer
       Timeout: 25 # Set to 25s (< 30s HTTP API hard cutoff) to avoid uncaught 503 gateway drops
@@ -504,20 +570,12 @@ Resources:
         - S3CrudPolicy:
             BucketName: !Ref PhotoStorageBucket
         - Statement:
-            # Principle of Least Privilege: SSM Parameter Store access strictly for Gmail credentials
             - Effect: Allow
-              Action:
-                - ssm:GetParameter
-                - ssm:GetParameters
-              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/facepass/gmail/*"
-            # AWS KMS Decrypt access for SSM SecureString parameters strictly via SSM service
+              Action: ses:SendEmail
+              Resource: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${SenderEmail}"
             - Effect: Allow
-              Action:
-                - kms:Decrypt
-              Resource: "*"
-              Condition:
-                StringEquals:
-                  kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
+              Action: sqs:SendMessage
+              Resource: !GetAtt AbsenceQueue.Arn
       Events:
         GetAttendanceUploadUrl:
           Type: HttpApi
@@ -584,7 +642,7 @@ Outputs:
     Description: HTTP API Gateway Endpoint Base URL
     Value: !Sub "https://${HttpApiGateway}.execute-api.${AWS::Region}.amazonaws.com"
   UserPoolId:
-    Description: Cognito User Pool ID (Admin created teachers only)
+    Description: Cognito User Pool ID
     Value: !Ref TeacherUserPool
   UserPoolClientId:
     Description: Cognito App Client ID (no secret)

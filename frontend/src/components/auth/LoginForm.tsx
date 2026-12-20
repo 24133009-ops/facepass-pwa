@@ -1,96 +1,156 @@
 import React, { useState } from 'react';
-import { Mail, Lock, AlertCircle, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
+import { Mail, Lock, KeyRound, Sparkles, ChevronDown, ChevronUp, UserPlus } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '../common/Button';
 import { apiService } from '../../services/api';
+import { createRegistration, demoCode, UnconfirmedAccount } from '../../services/registration';
+
+type Mode = 'login' | 'signup' | 'verify';
+const field = 'w-full min-h-[48px] pl-11 pr-4 rounded-2xl border border-slate-200 text-base text-slate-900 bg-slate-50/50 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent focus:bg-white transition-all';
+
+function AuthField({ label, icon: Icon, ...props }: React.InputHTMLAttributes<HTMLInputElement> & {
+  label: string; icon: typeof Mail;
+}) {
+  return (
+    <label className="block text-sm font-semibold text-slate-700">
+      {label}
+      <span className="relative block mt-1.5 text-slate-400 focus-within:text-blue-500">
+        <Icon aria-hidden="true" className="absolute left-3.5 top-3.5 w-5 h-5 pointer-events-none" />
+        <input required className={field + ' font-normal'} {...props} />
+      </span>
+    </label>
+  );
+}
 
 export const LoginForm: React.FC = () => {
   const { login, isLoading, error, clearError } = useAuth();
+  const [mode, setMode] = useState<Mode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [repeat, setRepeat] = useState('');
+  const [code, setCode] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const [notice, setNotice] = useState('');
+  const [pending, setPending] = useState(false);
   const [isDemoExpanded, setIsDemoExpanded] = useState(false);
   const isMock = apiService.isMockMode();
+  const canRegister = isMock || import.meta.env.VITE_SELF_SIGNUP === 'true';
+  const registration = createRegistration(isMock);
+  const busy = pending || isLoading;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email.trim() || !password) return;
+  const resetFeedback = () => {
+    clearError();
+    setFeedback('');
+    setNotice('');
+  };
+
+  const changeMode = (next: Mode, message = '') => {
+    resetFeedback();
+    setMode(next);
+    setPassword('');
+    setRepeat('');
+    setCode('');
+    setNotice(message);
+  };
+
+  const submit = async (resend = false) => {
+    if (busy) return;
+    setPending(true);
+    resetFeedback();
     try {
-      await login(email, password);
-    } catch {
-      // Error handled in AuthContext
+      if (resend) {
+        await registration.resend(email);
+        setCode('');
+        setNotice(isMock ? 'Mã demo đã sẵn sàng.' : 'Đã yêu cầu gửi lại mã. Hãy kiểm tra hộp thư.');
+      } else if (mode === 'login') {
+        await login(email, password);
+      } else if (mode === 'signup') {
+        if (password !== repeat) throw new Error('Mật khẩu xác nhận không khớp.');
+        const confirmed = await registration.signUp(email, password);
+        if (confirmed) changeMode('login', 'Đã tạo tài khoản. Bạn có thể đăng nhập.');
+        else changeMode('verify');
+      } else {
+        await registration.confirm(email, code);
+        changeMode('login', 'Xác minh thành công. Hãy đăng nhập bằng mật khẩu vừa tạo.');
+      }
+    } catch (err) {
+      if (err instanceof UnconfirmedAccount) changeMode('verify');
+      else if (mode !== 'login') setFeedback(err instanceof Error ? err.message : 'Vui lòng thử lại.');
+    } finally {
+      setPending(false);
     }
   };
 
   const handleQuickLogin = (demoEmail: string, demoPass: string) => {
     setEmail(demoEmail);
     setPassword(demoPass);
-    clearError();
+    resetFeedback();
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
-      {error && (
-        <div className="p-4 rounded-2xl bg-red-50 border border-red-200 flex items-start gap-3 text-red-800 text-sm animate-slide-down">
-          <AlertCircle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
-          <div className="flex-1">
-            <p className="font-semibold">Đăng nhập thất bại</p>
-            <p className="text-red-700 mt-0.5">{error}</p>
-          </div>
+    <form onSubmit={e => { e.preventDefault(); void submit(); }} className="space-y-5" aria-busy={busy}>
+      {mode !== 'login' && (
+        <div className="text-center">
+          <h2 className="font-bold text-xl text-slate-900">
+            {mode === 'signup' ? 'Đăng ký tài khoản giảng viên' : 'Xác minh email'}
+          </h2>
+          {mode === 'verify' && (
+            <p className="text-sm mt-2 text-slate-600 break-words">
+              {isMock ? <>Mã demo <strong>{demoCode}</strong> · Không gửi email thật</> :
+                <>Nhập mã 6 chữ số gửi đến <strong>{email}</strong>. Nếu chưa nhận được, hãy kiểm tra thư rác hoặc gửi lại mã.</>}
+            </p>
+          )}
         </div>
       )}
+      {(feedback || error) && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{feedback || error}</p>}
+      {notice && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
 
-      <div>
-        <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-          Email Giảng viên
-        </label>
-        <div className="relative group">
-          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 group-focus-within:text-blue-500 transition-colors">
-            <Mail className="w-5 h-5" />
-          </div>
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              if (error) clearError();
-            }}
-            placeholder="giangvien@university.edu.vn"
-            required
-            className="w-full min-h-[48px] pl-11 pr-4 rounded-2xl border border-slate-200 text-base text-slate-900 bg-slate-50/50 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent focus:bg-white transition-all"
-          />
-        </div>
-      </div>
-
-      <div>
-        <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-          Mật khẩu
-        </label>
-        <div className="relative group">
-          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 group-focus-within:text-blue-500 transition-colors">
-            <Lock className="w-5 h-5" />
-          </div>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => {
-              setPassword(e.target.value);
-              if (error) clearError();
-            }}
-            placeholder="••••••••"
-            required
-            className="w-full min-h-[48px] pl-11 pr-4 rounded-2xl border border-slate-200 text-base text-slate-900 bg-slate-50/50 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent focus:bg-white transition-all"
-          />
-        </div>
-      </div>
-
-      <div className="pt-1">
-        <Button type="submit" isLoading={isLoading} variant="gradient" size="lg">
-          Đăng Nhập Vào Hệ Thống
+      <fieldset disabled={busy} className="min-w-0 space-y-4">
+        {mode === 'verify' ? (
+          <AuthField key="otp" label="Mã xác minh" icon={KeyRound} type="text" inputMode="numeric"
+            autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" placeholder="000000"
+            value={code} onChange={e => { setCode(e.target.value.trim()); resetFeedback(); }} />
+        ) : (
+          <>
+            <AuthField label="Email giảng viên" icon={Mail} type="email" autoComplete="username"
+              placeholder="giangvien@university.edu.vn" value={email}
+              onChange={e => { setEmail(e.target.value); resetFeedback(); }} />
+            <div>
+              <AuthField label="Mật khẩu" icon={Lock} type="password" placeholder="••••••••"
+                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                value={password} onChange={e => { setPassword(e.target.value); resetFeedback(); }} />
+              {mode === 'signup' && <p className="mt-1.5 text-xs text-slate-600">Từ 8 ký tự, có chữ hoa, chữ thường và số, không có khoảng trắng.</p>}
+            </div>
+            {mode === 'signup' && (
+              <AuthField label="Xác nhận mật khẩu" icon={Lock} type="password" autoComplete="new-password"
+                placeholder="Nhập lại mật khẩu" value={repeat}
+                onChange={e => { setRepeat(e.target.value); resetFeedback(); }} />
+            )}
+          </>
+        )}
+        <Button type="submit" isLoading={busy} variant="gradient">
+          {mode === 'login' ? 'Đăng nhập' : mode === 'signup' ? 'Tạo tài khoản' : 'Xác minh'}
         </Button>
-      </div>
+        {mode === 'login' && canRegister && (
+          <Button type="button" variant="outline" className="gap-2 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+            onClick={() => changeMode('signup')}>
+            <UserPlus aria-hidden="true" className="w-5 h-5" /> Đăng ký
+          </Button>
+        )}
+        {mode === 'verify' && (
+          <Button type="button" variant="outline" onClick={() => void submit(true)}>Gửi lại mã</Button>
+        )}
+        {mode !== 'login' && (
+          <div className="flex flex-wrap justify-center gap-x-5 gap-y-2 text-sm font-semibold text-indigo-700">
+            {mode === 'signup' && email.trim() && (
+              <button type="button" onClick={() => changeMode('verify')}>Đã có mã xác minh?</button>
+            )}
+            <button type="button" onClick={() => changeMode('login')}>Quay lại đăng nhập</button>
+          </div>
+        )}
+      </fieldset>
 
-      {/* Demo Credentials Section: Collapsible, only in Mock Mode */}
-      {isMock && (
+      {isMock && mode === 'login' && (
         <div className="mt-6 pt-4 border-t border-slate-200/80">
           <button
             type="button"
