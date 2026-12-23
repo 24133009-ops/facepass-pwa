@@ -274,103 +274,103 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
 
           <div className="relative z-10 space-y-4">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-xs font-mono font-bold px-2.5 py-1 bg-white/15 text-white rounded-xl border border-white/20">
+              <span className="text-xs font-mono font-bold px-2.5 py-1 bg-white/20 text-white rounded-xl border border-white/30">
                 Mã lớp: {classItem.classId}
               </span>
-              <span className="text-xs text-blue-100 font-medium">
+              <span className="text-xs text-white font-semibold">
                 Collection: {classItem.collectionId}
               </span>
             </div>
 
             <div>
-              <p className="text-[11px] font-semibold tracking-[0.16em] text-blue-100 uppercase">
+              <p className="text-xs font-bold tracking-[0.14em] text-blue-50 uppercase">
                 Không gian lớp học
               </p>
-              <h1 className="mt-1 text-xl font-black tracking-tight text-white">{classItem.name}</h1>
+              <h1 className="mt-1 text-2xl font-black tracking-tight text-white">{classItem.name}</h1>
             </div>
 
-          {/* Quick Metrics */}
-          <div className="grid grid-cols-3 gap-2 pt-1 text-center">
-            <div className="bg-white/90 backdrop-blur-xs p-3 rounded-2xl border border-slate-200/80 shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-slate-500 text-xs mb-1">
-                <Users className="w-3.5 h-3.5 text-blue-600" />
-                <span>Sĩ số</span>
-              </div>
-              <div className="text-xl font-black text-slate-900">{students.length}</div>
-            </div>
-
-            <div className="bg-emerald-50/90 backdrop-blur-xs p-3 rounded-2xl border border-emerald-200/80 shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-emerald-700 text-xs mb-1">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Đã nạp mặt</span>
-              </div>
-              <div className="text-xl font-black text-emerald-700">{enrolledCount}</div>
-            </div>
-
-            <div className="bg-amber-50/90 backdrop-blur-xs p-3 rounded-2xl border border-amber-200/80 shadow-sm">
-              <div className="flex items-center justify-center gap-1 text-amber-700 text-xs mb-1">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                <span>Chưa có mặt</span>
-              </div>
-              <div className="text-xl font-black text-amber-700">{missingFaceCount}</div>
-            </div>
-          </div>
-
-          {/* Interactive Action Cards */}
-          <div className="grid grid-cols-2 gap-2.5 pt-1">
-            {/* Điểm danh AI Trigger */}
-            <div className="p-3.5 rounded-2xl bg-gradient-to-br from-blue-500/10 via-indigo-500/10 to-blue-600/5 border border-blue-200/90 flex flex-col justify-between shadow-2xs">
-              <div>
-                <div className="flex items-center gap-1.5 text-blue-900 text-xs font-bold mb-1">
-                  <ScanFace className="w-4 h-4 text-blue-600" />
-                  <span>Điểm Danh AI</span>
+            {/* Quick Metrics */}
+            <div className="grid grid-cols-3 gap-2 pt-1 text-center">
+              <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-sm">
+                <div className="flex items-center justify-center gap-1 text-slate-700 text-xs font-bold mb-1">
+                  <Users className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Sĩ số</span>
                 </div>
-                <p className="text-[11px] text-blue-700 leading-snug mb-3">
-                  Chụp ảnh lớp học, AI đối soát 3 nhóm & gửi mail cảnh báo.
-                </p>
+                <div className="text-xl font-black text-slate-900">{students.length}</div>
               </div>
-              <Button
-                size="md"
-                variant="gradient"
-                onClick={() => setIsScanModalOpen(true)}
-                className="text-xs min-h-[42px] py-2 font-bold shadow-xs active:scale-95"
-              >
-                <span>Bắt Đầu Quét</span>
-              </Button>
+
+              <div className="bg-emerald-50 p-3 rounded-2xl border border-emerald-200 shadow-sm">
+                <div className="flex items-center justify-center gap-1 text-emerald-800 text-xs font-bold mb-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Đã nạp mặt</span>
+                </div>
+                <div className="text-xl font-black text-emerald-800">{enrolledCount}</div>
+              </div>
+
+              <div className="bg-amber-50 p-3 rounded-2xl border border-amber-200 shadow-sm">
+                <div className="flex items-center justify-center gap-1 text-amber-800 text-xs font-bold mb-1">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Chưa có mặt</span>
+                </div>
+                <div className="text-xl font-black text-amber-800">{missingFaceCount}</div>
+              </div>
             </div>
 
-            {/* Đăng ký mặt Trigger */}
-            <div className="p-3.5 rounded-2xl bg-gradient-to-br from-emerald-500/10 via-teal-500/10 to-emerald-600/5 border border-emerald-200/90 flex flex-col justify-between shadow-2xs">
-              <div>
-                <div className="flex items-center gap-1.5 text-emerald-900 text-xs font-bold mb-1">
-                  <Camera className="w-4 h-4 text-emerald-600" />
-                  <span>Đăng Ký Mặt</span>
+            {/* Interactive Action Cards */}
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              {/* Điểm danh AI Trigger */}
+              <div className="p-3.5 rounded-2xl bg-slate-950/30 backdrop-blur-sm border border-white/25 flex flex-col justify-between shadow-sm">
+                <div>
+                  <div className="flex items-center gap-1.5 text-white text-sm font-extrabold mb-1">
+                    <ScanFace className="w-4 h-4 text-sky-300 shrink-0" />
+                    <span>Điểm Danh AI</span>
+                  </div>
+                  <p className="text-xs text-white/95 font-medium leading-snug mb-3">
+                    Chụp ảnh lớp học, AI đối soát 3 nhóm & gửi mail cảnh báo.
+                  </p>
                 </div>
-                <p className="text-[11px] text-emerald-700 leading-snug mb-3">
-                  Chụp ảnh chân dung kèm cam kết đồng ý sinh trắc học.
-                </p>
+                <Button
+                  size="md"
+                  variant="gradient"
+                  onClick={() => setIsScanModalOpen(true)}
+                  className="text-xs min-h-[42px] py-2 font-bold border border-white/25 shadow-sm active:scale-95"
+                >
+                  <span>Bắt Đầu Quét</span>
+                </Button>
               </div>
-              <Button
-                size="md"
-                variant="outline"
-                onClick={() => {
-                  const firstWithoutFace = students.find(
-                    (s) => !s.faceIds || s.faceIds.length === 0
-                  );
-                  if (firstWithoutFace) {
-                    handleOpenEnrollModal(firstWithoutFace);
-                  } else if (students.length > 0) {
-                    handleOpenEnrollModal(students[0]);
-                  } else {
-                    setIsAddModalOpen(true);
-                  }
-                }}
-                className="text-xs min-h-[42px] py-2 border-emerald-300 text-emerald-800 font-bold hover:bg-emerald-50 active:scale-95"
-              >
-                <span>Chụp Chân Dung</span>
-              </Button>
+
+              {/* Đăng ký mặt Trigger */}
+              <div className="p-3.5 rounded-2xl bg-slate-950/30 backdrop-blur-sm border border-white/25 flex flex-col justify-between shadow-sm">
+                <div>
+                  <div className="flex items-center gap-1.5 text-white text-sm font-extrabold mb-1">
+                    <Camera className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <span>Đăng Ký Mặt</span>
+                  </div>
+                  <p className="text-xs text-white/95 font-medium leading-snug mb-3">
+                    Chụp ảnh chân dung kèm cam kết đồng ý sinh trắc học.
+                  </p>
+                </div>
+                <Button
+                  size="md"
+                  variant="outline"
+                  onClick={() => {
+                    const firstWithoutFace = students.find(
+                      (s) => !s.faceIds || s.faceIds.length === 0
+                    );
+                    if (firstWithoutFace) {
+                      handleOpenEnrollModal(firstWithoutFace);
+                    } else if (students.length > 0) {
+                      handleOpenEnrollModal(students[0]);
+                    } else {
+                      setIsAddModalOpen(true);
+                    }
+                  }}
+                  className="text-xs min-h-[42px] py-2 border-white bg-white text-slate-900 font-bold hover:bg-emerald-50 hover:text-emerald-900 active:scale-95"
+                >
+                  <span>Chụp Chân Dung</span>
+                </Button>
+              </div>
             </div>
-          </div>
           </div>
         </div>
 
@@ -380,7 +380,7 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
             type="button"
             onClick={() => setActiveTab('students')}
             className={`relative py-2.5 px-3 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 ${
-              activeTab === 'students' ? 'text-blue-700' : 'text-slate-600 hover:text-slate-900'
+              activeTab === 'students' ? 'text-blue-700' : 'text-slate-700 hover:text-slate-900'
             }`}
           >
             {activeTab === 'students' && (
@@ -402,7 +402,7 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
             type="button"
             onClick={() => setActiveTab('history')}
             className={`relative py-2.5 px-3 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 ${
-              activeTab === 'history' ? 'text-blue-700' : 'text-slate-600 hover:text-slate-900'
+              activeTab === 'history' ? 'text-blue-700' : 'text-slate-700 hover:text-slate-900'
             }`}
           >
             {activeTab === 'history' && (
@@ -457,7 +457,7 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Tìm MSSV, họ tên, email..."
-                className="w-full min-h-[48px] pl-11 pr-4 rounded-2xl border border-slate-300 text-base text-slate-900 bg-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-xs"
+                className="w-full min-h-[48px] pl-11 pr-4 rounded-2xl border border-slate-300 text-base text-slate-900 bg-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-xs"
               />
             </div>
 
@@ -502,7 +502,7 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
                 <h4 className="font-bold text-slate-900 text-lg mb-1">
                   {searchQuery ? 'Không tìm thấy sinh viên' : 'Chưa có sinh viên nào'}
                 </h4>
-                <p className="text-xs text-slate-500 max-w-xs mx-auto mb-4">
+                <p className="text-xs text-slate-600 max-w-xs mx-auto mb-4">
                   {searchQuery
                     ? 'Không có sinh viên nào khớp với từ khóa tìm kiếm.'
                     : 'Thêm sinh viên lẻ hoặc nhập file CSV để bắt đầu quản lý danh sách lớp.'}
@@ -510,7 +510,7 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
               </div>
             ) : (
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-500 px-1">
+                <div className="flex items-center justify-between text-xs font-bold text-slate-700 px-1">
                   <span>DANH SÁCH SINH VIÊN ({filteredStudents.length})</span>
                   <button
                     onClick={fetchStudents}
@@ -537,7 +537,7 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
         {/* TAB 2: ATTENDANCE HISTORY & SECURE CSV EXPORT (TASK 11) */}
         {activeTab === 'history' && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-500 px-1">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-700 px-1">
               <span>LỊCH SỬ CÁC BUỔI ĐIỂM DANH ({sessions.length})</span>
               <button
                 onClick={fetchSessions}
@@ -575,7 +575,7 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
                   <Calendar className="w-7 h-7" />
                 </div>
                 <h4 className="font-bold text-slate-900 text-lg mb-1">Chưa có buổi điểm danh nào</h4>
-                <p className="text-xs text-slate-500 max-w-xs mx-auto mb-4 leading-relaxed">
+                <p className="text-xs text-slate-600 max-w-xs mx-auto mb-4 leading-relaxed">
                   Bấm nút <strong>"Điểm Danh AI"</strong> ở trên để chụp ảnh lớp học và tạo buổi điểm danh đầu tiên.
                 </p>
                 <Button onClick={() => setIsScanModalOpen(true)} size="md" className="max-w-[200px] mx-auto">
@@ -612,8 +612,8 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
                           <span className="font-mono text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-md border border-blue-200/80">
                             #{sess.sessionId}
                           </span>
-                          <div className="flex items-center gap-1 text-xs text-slate-500 font-medium">
-                            <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                          <div className="flex items-center gap-1 text-xs text-slate-600 font-medium">
+                            <Calendar className="w-3.5 h-3.5 text-slate-500" />
                             <span>{dateStr}</span>
                           </div>
                         </div>
@@ -658,8 +658,8 @@ export const ClassDetailPage: React.FC<ClassDetailPageProps> = ({ classItem, onB
 
                         <div className="grid grid-cols-3 gap-2 flex-1 text-center text-xs">
                           <div className="p-1.5 bg-white rounded-lg border border-slate-200/70">
-                            <span className="text-slate-500 text-[10px]">Sĩ số</span>
-                            <p className="font-extrabold text-slate-800 text-sm">{sess.totalStudents}</p>
+                            <span className="text-slate-700 font-semibold text-[10px]">Sĩ số</span>
+                            <p className="font-extrabold text-slate-900 text-sm">{sess.totalStudents}</p>
                           </div>
                           <div className="p-1.5 bg-emerald-50/70 rounded-lg border border-emerald-200/70">
                             <span className="text-emerald-700 text-[10px]">Có mặt</span>
