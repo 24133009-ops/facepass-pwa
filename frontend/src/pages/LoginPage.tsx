@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShieldCheck, Lock, Fingerprint, Cpu } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { LoginForm } from '../components/auth/LoginForm';
 import { NewPasswordForm } from '../components/auth/NewPasswordForm';
@@ -49,31 +49,6 @@ export const LoginPage: React.FC = () => {
         {/* Glass Card Form */}
         <div className="bg-white/95 backdrop-blur-xl py-7 px-6 sm:px-8 shadow-glass-lg rounded-3xl border border-white/60">
           {isNewPasswordRequired ? <NewPasswordForm /> : <LoginForm />}
-        </div>
-
-        {/* Architecture & Security Footer */}
-        <div className="mt-6 text-center space-y-3 animate-fade-in" style={{ animationDelay: '0.3s' }}>
-          <div className="inline-flex items-center gap-1.5 text-xs text-blue-100/80">
-            <Lock className="w-3.5 h-3.5" />
-            <span>Token lưu an toàn trong Memory • Không ghi vào LocalStorage</span>
-          </div>
-          <div className="flex justify-center gap-4">
-            {[
-              { icon: Cpu, label: 'Lambda' },
-              { icon: Fingerprint, label: 'Rekognition' },
-            ].map(({ icon: Icon, label }) => (
-              <div key={label} className="flex items-center gap-1 text-[11px] text-blue-200/60">
-                <Icon className="w-3 h-3" />
-                <span>{label}</span>
-              </div>
-            ))}
-            <div className="flex items-center gap-1 text-[11px] text-blue-200/60">
-              <span>DynamoDB</span>
-            </div>
-            <div className="flex items-center gap-1 text-[11px] text-blue-200/60">
-              <span>S3</span>
-            </div>
-          </div>
         </div>
       </div>
     </div>
