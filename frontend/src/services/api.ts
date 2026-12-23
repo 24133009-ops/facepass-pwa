@@ -20,8 +20,8 @@ const COGNITO_CLIENT_ID = import.meta.env.VITE_COGNITO_CLIENT_ID || '';
 
 // In-Memory Storage for Mock Mode (Preserved across SPA transitions)
 let mockClasses: ClassItem[] = [...INITIAL_CLASSES];
-let mockStudents: Record<string, StudentItem[]> = JSON.parse(JSON.stringify(INITIAL_STUDENTS));
-let mockSessions: Record<string, SessionHistoryItem[]> = JSON.parse(JSON.stringify(INITIAL_SESSIONS));
+const mockStudents: Record<string, StudentItem[]> = JSON.parse(JSON.stringify(INITIAL_STUDENTS));
+const mockSessions: Record<string, SessionHistoryItem[]> = JSON.parse(JSON.stringify(INITIAL_SESSIONS));
 let lastLoginEmail = '';
 
 export interface LoginResult {
@@ -47,11 +47,11 @@ export interface EnrollmentProcessResult {
   photoResults?: EnrollmentPhotoResult[];
 }
 
-async function parseApiResponse<T = Record<string, any>>(
+async function parseApiResponse<T = Record<string, unknown>>(
   res: Response,
   fallbackMessage: string
 ): Promise<T> {
-  let data: Record<string, any> = {};
+  let data: { error?: string; message?: string } = {};
   try {
     const text = await res.text();
     if (text) {

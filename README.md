@@ -54,13 +54,42 @@ Sau khi giảng viên đăng nhập và chọn lớp, web xin URL tải ảnh ch
 
 ---
 
+## Kiểm thử bản nộp
+
+Nhánh `release/submission-check` bắt đầu từ `master` commit `f3c35c5`. [Submission CI](.github/workflows/submission-ci.yml) chạy khi push, tạo pull request hoặc chạy thủ công, và ghi SHA đang kiểm tra trong kết quả backend. Cần xem kết quả của đúng commit được chọn làm bản nộp.
+
+- Backend: Python 3.12, dependency kiểm thử ghim ở [requirements-ci.txt](backend/requirements-ci.txt), Ruff, toàn bộ test hiện có và báo cáo coverage.
+- Frontend: `npm ci`, ESLint không chấp nhận warning, TypeScript, Vitest, build production và build `--mode aws` dùng cho bản triển khai của nhóm.
+- Hạ tầng: SAM validate và cfn-lint cho `backend/template.yaml`, cfn-lint cho `backend/web.yaml`. SAM được cài riêng để tránh xung đột phiên bản cfn-lint.
+
+CI dùng credential AWS giả cho unit test, không cần repository secret, không deploy, không gửi mail và không truy cập dữ liệu lớp thật. Test tự động không thay thế minh chứng chụp ảnh, nhận diện và nhận mail trên AWS.
+
+Kết quả local trên Python 3.12.10 Windows x64 và Node 24.17.0: **71 test backend + 5 subtest pass**, **13 test frontend pass**; Ruff, ESLint (0 warning), TypeScript và cả hai chế độ build đều pass. Coverage backend đo được **74,23%** (720/970 dòng), không áp ngưỡng coverage giả hoặc dùng số liệu của nhánh khác.
+
+Kiểm tra dependency: `npm audit --omit=dev` báo 0 cảnh báo; toàn bộ cây dependency vẫn có **12 cảnh báo ở công cụ phát triển** (7 moderate, 2 high, 3 critical). Đã áp dụng bản vá tương thích trong lockfile; phần còn lại cần nâng major Vite/Vitest/jsdom và kiểm thử riêng. CI hiện kiểm lint/test/build, không chứng nhận toàn bộ dependency đã hết lỗ hổng.
+
+Chạy frontend từ thư mục `frontend/`:
+
+```powershell
+npm ci
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm run build -- --mode aws --outDir .aws-sam/aws-dist
+```
+
+Kết quả của nhánh release cũ, gồm số 205 test và coverage 80,61%, không áp dụng cho bản master này. Số test và coverage của bản nộp phải lấy từ lần chạy hiện tại.
+
+---
+
 ## 📁 Cấu Trúc Dự Án (Project Structure)
 
 ```text
 facepass-pwa/
 ├── backend/            # AWS SAM Serverless Backend (Python 3.12)
 │   ├── src/            # Lambda handlers (classes, students, enrollment, attendance) & common libs
-│   ├── tests/          # Bộ kiểm thử tự động toàn diện (58/58 tests pass 100%)
+│   ├── tests/          # Test backend; xem số test và kết quả của đúng commit trong CI
 │   ├── layers/         # Pillow Lambda Layer cho xử lý cắt ảnh khuôn mặt đa đối tượng
 │   └── template.yaml   # AWS SAM CloudFormation Infrastructure Template
 ├── frontend/           # PWA Di Động (React 18 + Vite + TypeScript + Tailwind CSS)

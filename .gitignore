@@ -1,4 +1,9 @@
 # Python
+/.coverage
+/coverage.xml
+/backend-tests.xml
+.pytest_cache/
+.ruff_cache/
 __pycache__/
 *.py[cod]
 *$py.class
